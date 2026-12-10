@@ -215,6 +215,13 @@ const state = {
   dotOauthState: '',
   dotOauthUrl: '',
   pendingDotOauth: null as any,
+  // Preserve account modal drafts across re-renders (fixes QR/OAuth resetting provider to 'dot'!)
+  draftProviderId: 'dot',
+  draftAlias: '',
+  draftProxy: '',
+  draftCookie: '',
+  draftMobile: '',
+  smsError: '',
 };
 
 document.documentElement.setAttribute('data-theme', state.theme);
@@ -696,12 +703,15 @@ function renderListPanel(isAdmin: boolean): string {
         <div class="list-header">
           <div class="list-header-row">
             <span class="list-title">AI 渠道与账号</span>
-            ${isAdmin ? `<button class="btn sm primary" id="quickAddAccountBtn">${IC.plus}加号</button>` : ''}
+            <div style="display:flex;gap:6px;align-items:center">
+              ${isAdmin ? `<button class="btn sm primary" id="quickAddAccountBtn">${IC.plus}加号</button>` : ''}
+              <button class="btn sm icon-only mobile-only" id="closeMListBtn" title="返回">${IC.close}</button>
+            </div>
           </div>
           <div class="search-wrap">${IC.search}<input class="search-input" id="listSearchInput" value="${esc(state.search)}" placeholder="搜索渠道或账号…" /></div>
         </div>
         <div class="list-body">
-          ${groupsHtml || `<div class="empty-state" style="padding:20px 10px"><p>${isAdmin ? '暂无启用账号，点击右上角「加号」或导入 .maam 备份。' : '暂无可用通道，请联系管理员在后台启用账号。'}</p></div>`}
+          ${groupsHtml || `<div class="empty-state" style="padding:20px 14px"><p>${isAdmin ? '暂无启用账号，点击上方「加号」添加。' : '暂无可用通道，请联系管理员启用账号。'}</p></div>`}
         </div>
       </aside>
     `;
@@ -713,7 +723,10 @@ function renderListPanel(isAdmin: boolean): string {
         <div class="list-header">
           <div class="list-header-row">
             <span class="list-title">多 AI 协同群聊</span>
-            ${isAdmin || state.me?.allowUserGroups ? `<button class="btn sm primary" id="newGroupBtn">${IC.plus}建群</button>` : ''}
+            <div style="display:flex;gap:6px;align-items:center">
+              ${isAdmin || state.me?.allowUserGroups ? `<button class="btn sm primary" id="newGroupBtn">${IC.plus}建群</button>` : ''}
+              <button class="btn sm icon-only mobile-only" id="closeMListBtn" title="返回">${IC.close}</button>
+            </div>
           </div>
         </div>
         <div class="list-body">
@@ -722,7 +735,7 @@ function renderListPanel(isAdmin: boolean): string {
               <div class="item-top"><span class="item-name">${esc(g.name)}</span><span class="item-badge">${esc(modeLabel(g.mode))}</span></div>
               <div class="quota-text">${g.members.length} 个 AI 成员 · ${g.messages.length} 条消息</div>
             </div>
-          `).join('') || '<div class="empty-state"><p>点击「建群」发起多 AI 协作或指挥官派活。</p></div>'}
+          `).join('') || '<div class="empty-state" style="padding:20px 14px"><p>点击上方「建群」发起多 AI 协作。</p></div>'}
         </div>
       </aside>
     `;
@@ -733,7 +746,10 @@ function renderListPanel(isAdmin: boolean): string {
       <div class="list-header">
         <div class="list-header-row">
           <span class="list-title">Markdown 笔记本</span>
-          <button class="btn sm primary" id="newNoteBtn">${IC.plus}新建</button>
+          <div style="display:flex;gap:6px;align-items:center">
+            <button class="btn sm primary" id="newNoteBtn">${IC.plus}新建</button>
+            <button class="btn sm icon-only mobile-only" id="closeMListBtn" title="返回">${IC.close}</button>
+          </div>
         </div>
       </div>
       <div class="list-body">
@@ -742,7 +758,7 @@ function renderListPanel(isAdmin: boolean): string {
             <div class="item-top"><span class="item-name">${esc(n.title)}</span></div>
             <div class="quota-text">${esc((n.content || '').slice(0, 36) || '空笔记')}</div>
           </div>
-        `).join('') || '<div class="empty-state"><p>点击「新建」或在聊天中一键收藏 AI 回复。</p></div>'}
+        `).join('') || '<div class="empty-state" style="padding:20px 14px"><p>点击上方「新建」创建 Markdown 笔记。</p></div>'}
       </div>
     </aside>
   `;
@@ -813,8 +829,10 @@ function renderChatMain(themeIcon: string): string {
     <div class="chat-messages" id="chatScrollBox">
       ${state.chatMessages.length === 0 ? `
         <div class="empty-state">
+          <div class="empty-state-icon">${IC.chat}</div>
           <h3>${esc(title)}</h3>
-          <p>支持拖拽/粘贴上传图片与 PDF 附件、PDF 气泡内联预览、一键收藏到笔记本。输入问题即可开始流式对话。</p>
+          <p>${key ? '已就绪，支持上传图片/PDF 附件、PDF 在线预览与一键收藏笔记。' : (state.me?.role === 'admin' ? '还没有可用的 AI 账号，点击下方按钮立即添加。' : '暂无可用通道，请联系管理员先添加账号。')}</p>
+          ${!key && state.me?.role === 'admin' ? `<button class="btn primary" id="emptyAddAccountBtn">${IC.plus}新增 AI 账号</button>` : ''}
         </div>
       ` : state.chatMessages.map((m, idx) => `
         <div class="msg-row ${m.role}">
@@ -832,7 +850,7 @@ function renderChatMain(themeIcon: string): string {
         <button class="chip" id="openNotePickerBtn">${IC.note}引用笔记</button>
       </div>
       <div class="composer-box">
-        <textarea class="composer-input" id="chatInput" rows="1" placeholder="输入消息（支持直接粘贴截图或拖入 PDF/文件），Enter 发送…" ${!key || state.streaming ? 'disabled' : ''}></textarea>
+        <textarea class="composer-input" id="chatInput" rows="1" placeholder="输入消息…" ${!key || state.streaming ? 'disabled' : ''}></textarea>
         <button class="btn primary" id="sendChatBtn" ${!key || state.streaming ? 'disabled' : ''}>${IC.send}<span class="btn-text-m">${state.streaming ? '回复中' : '发送'}</span></button>
       </div>
     </div>
@@ -850,7 +868,12 @@ function renderGroupMain(themeIcon: string): string {
         </div>
         <div class="main-header-actions"><button class="btn sm mobile-only" id="toggleThemeHeadBtn">${themeIcon}</button></div>
       </header>
-      <div class="empty-state"><h3>选择一个群聊或新建群聊</h3><p>支持将 Muse / Hark / Cue / 小豆 / ChatGPT Dot / OpenAI API 混编，支持并行讨论、评审流、A2A 接力与指挥官派活。</p></div>
+      <div class="empty-state">
+        <div class="empty-state-icon">${IC.group}</div>
+        <h3>多 AI 协同群聊</h3>
+        <p>支持并行讨论、评审流、A2A 接力与指挥官派活。</p>
+        ${state.me?.role === 'admin' || state.me?.allowUserGroups ? `<button class="btn primary" id="emptyNewGroupBtn">${IC.plus}新建群聊</button>` : ''}
+      </div>
     `;
   }
   const memberChips = g.members.map(m => {
@@ -903,7 +926,7 @@ function renderGroupMain(themeIcon: string): string {
         ${memberChips}
       </div>
       <div class="composer-box">
-        <textarea class="composer-input" id="groupInput" rows="1" placeholder="向群聊发送协作指令…" ${state.streaming ? 'disabled' : ''}></textarea>
+        <textarea class="composer-input" id="groupInput" rows="1" placeholder="向群聊发消息…" ${state.streaming ? 'disabled' : ''}></textarea>
         <button class="btn primary" id="sendGroupBtn" ${state.streaming ? 'disabled' : ''}>${IC.send}<span class="btn-text-m">${state.streaming ? '协作中' : '发送'}</span></button>
       </div>
     </div>
@@ -921,7 +944,12 @@ function renderNotesMain(themeIcon: string): string {
         </div>
         <div class="main-header-actions"><button class="btn sm mobile-only" id="toggleThemeHeadBtn">${themeIcon}</button></div>
       </header>
-      <div class="empty-state"><h3>暂无选中笔记</h3><p>点击「新建」创建笔记，或在单聊/群聊中一键收藏 AI 回复。</p></div>
+      <div class="empty-state">
+        <div class="empty-state-icon">${IC.note}</div>
+        <h3>全局 Markdown 笔记本</h3>
+        <p>记录灵感、沉淀结论，或在聊天中一键引用与收藏 AI 回复。</p>
+        <button class="btn primary" id="emptyNewNoteBtn">${IC.plus}新建笔记</button>
+      </div>
     `;
   }
   return `
@@ -1206,7 +1234,7 @@ function renderModal(): string {
 
   if (state.modal === 'account') {
     const a = state.editingAccount;
-    const pid = a?.providerId || 'dot';
+    const pid = a ? a.providerId : state.draftProviderId;
     return `
       <div class="modal-backdrop" id="modalBackdrop">
         <div class="modal-box">
@@ -1219,16 +1247,16 @@ function renderModal(): string {
                 <option value="muse" ${pid === 'muse' ? 'selected' : ''}>Muse · Meta（Noise+Protobuf 原生）</option>
                 <option value="hark" ${pid === 'hark' ? 'selected' : ''}>Hark（原生协议 + PKCE）</option>
                 <option value="cue" ${pid === 'cue' ? 'selected' : ''}>Cue（RPC + Socket.IO 原生）</option>
-                <option value="xiaodou" ${pid === 'xiaodou' ? 'selected' : ''}>小豆 · 豆包（扫码 / 短信 / Cookie）</option>
+                <option value="xiaodou" ${pid === 'xiaodou' ? 'selected' : ''}>小豆 · 豆包（推荐扫码 / Cookie）</option>
                 <option value="openai_api" ${pid === 'openai_api' ? 'selected' : ''}>OpenAI 兼容 API</option>
               </select>
             </div>
-            <div class="field"><label>账号备注名称（授权人可见）</label><input id="acctAlias" value="${esc(a?.alias || '')}" placeholder="如：ChatGPT 主号 / 豆包 1 号" /></div>
+            <div class="field"><label>账号备注名称（授权人可见）</label><input id="acctAlias" value="${esc(state.draftAlias)}" placeholder="如：ChatGPT 主号 / 豆包 1 号" /></div>
 
             <div id="cookieSection" class="form-grid">
               <div class="field">
                 <label>Cookie / Token 凭据${a?.hasCookie ? '（留空保持不变）' : ''}</label>
-                <textarea id="acctCookie" placeholder="粘贴对应平台的 Cookie Header，或使用下方登录辅助"></textarea>
+                <textarea id="acctCookie" placeholder="粘贴对应平台的 Cookie Header，或使用下方登录辅助">${esc(state.draftCookie)}</textarea>
               </div>
 
               <div id="dotOauthSection" style="display:none">
@@ -1248,7 +1276,10 @@ function renderModal(): string {
               </div>
 
               <div id="xiaodouQrSection" style="display:none">
-                <button class="btn sm primary" type="button" id="startXiaodouQrBtn">${IC.qr}生成扫码登录二维码</button>
+                <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+                  <button class="btn sm primary" type="button" id="startXiaodouQrBtn">${IC.qr}生成扫码登录二维码（推荐）</button>
+                  <span style="font-size:11.5px;color:var(--text-muted)">豆包 / 抖音 App 扫码，绕过短信风控</span>
+                </div>
                 ${state.qrImg ? `
                   <div class="qr-box" style="margin-top:8px">
                     <img src="${esc(state.qrImg)}" alt="小豆扫码登录" />
@@ -1256,15 +1287,16 @@ function renderModal(): string {
                   </div>
                 ` : ''}
                 <div class="field" style="margin-top:10px;padding-top:10px;border-top:1px solid var(--glass-border)">
-                  <label>或使用手机号短信验证码登录</label>
+                  <label>备选：手机号短信验证码登录（部分号段可能触发字节 2156 零信任风控，遇拦截请改用上方扫码）</label>
                   <div style="display:flex;gap:6px">
-                    <input id="xdSmsMobile" placeholder="11 位手机号" />
+                    <input id="xdSmsMobile" value="${esc(state.draftMobile)}" placeholder="11 位手机号" />
                     <button class="btn sm" type="button" id="sendXdSmsBtn">发送验证码</button>
                   </div>
                   <div style="display:flex;gap:6px;margin-top:6px">
                     <input id="xdSmsCode" placeholder="输入短信验证码" />
                     <button class="btn sm primary" type="button" id="verifyXdSmsBtn">验证并填入 Cookie</button>
                   </div>
+                  ${state.smsError ? `<div style="font-size:12px;color:var(--amber);margin-top:6px">${esc(state.smsError)}</div>` : ''}
                 </div>
               </div>
 
@@ -1291,7 +1323,7 @@ function renderModal(): string {
               <div class="field"><label>系统提示词（可选）</label><textarea id="acctSysPrompt">${esc(a?.systemPrompt || '')}</textarea></div>
             </div>
 
-            <div class="field"><label>独立代理地址（可选，留空继承全局代理）</label><input id="acctProxy" value="${esc(a?.proxyUrl || '')}" placeholder="http://127.0.0.1:10808 或 socks5://..." /></div>
+            <div class="field"><label>独立代理地址（可选，留空继承全局代理）</label><input id="acctProxy" value="${esc(state.draftProxy)}" placeholder="http://127.0.0.1:10808 或 socks5://..." /></div>
           </div>
           <div class="modal-foot"><button class="btn" id="cancelModalBtn">取消</button><button class="btn primary" id="saveAccountBtn">保存账号</button></div>
         </div>
@@ -1423,6 +1455,10 @@ function bindWorkbenchEvents() {
     else state.listCollapsed = !state.listCollapsed;
     render();
   });
+  document.getElementById('closeMListBtn')?.addEventListener('click', () => {
+    state.mobileShowList = false;
+    render();
+  });
 
   // Pointer-tracking glass sheen on admin cards
   document.querySelectorAll<HTMLElement>('.admin-card').forEach(card => {
@@ -1512,7 +1548,9 @@ function bindWorkbenchEvents() {
   document.querySelectorAll<HTMLElement>('[data-group-id]').forEach(el => {
     el.onclick = () => { state.activeGroupId = el.dataset.groupId || ''; state.mobileShowList = false; render(); scrollChatBottom(); };
   });
-  document.getElementById('newGroupBtn')?.addEventListener('click', () => { state.editingGroup = null; state.modal = 'group'; render(); });
+  const openNewGroup = () => { state.editingGroup = null; state.modal = 'group'; render(); };
+  document.getElementById('newGroupBtn')?.addEventListener('click', openNewGroup);
+  document.getElementById('emptyNewGroupBtn')?.addEventListener('click', openNewGroup);
   document.getElementById('editGroupBtn')?.addEventListener('click', () => { state.editingGroup = state.groups.find(g => g.id === state.activeGroupId) || null; state.modal = 'group'; render(); });
   document.getElementById('deleteGroupBtn')?.addEventListener('click', async () => {
     if (!confirm('确认删除该群聊？')) return;
@@ -1543,10 +1581,12 @@ function bindWorkbenchEvents() {
   document.querySelectorAll<HTMLElement>('[data-note-id]').forEach(el => {
     el.onclick = () => { state.activeNoteId = el.dataset.noteId || ''; state.mobileShowList = false; render(); };
   });
-  document.getElementById('newNoteBtn')?.addEventListener('click', async () => {
+  const createNewNote = async () => {
     const res = await api<{ note: WebNote }>('/api/notes', { method: 'POST', body: JSON.stringify({ title: '新笔记', content: '' }) });
-    state.notes.unshift(res.note); state.activeNoteId = res.note.id; render();
-  });
+    state.notes.unshift(res.note); state.activeNoteId = res.note.id; state.mobileShowList = false; render();
+  };
+  document.getElementById('newNoteBtn')?.addEventListener('click', createNewNote);
+  document.getElementById('emptyNewNoteBtn')?.addEventListener('click', createNewNote);
   document.getElementById('saveNoteBtn')?.addEventListener('click', async () => {
     const n = state.notes.find(x => x.id === state.activeNoteId);
     if (!n) return;
@@ -1569,11 +1609,13 @@ function bindWorkbenchEvents() {
 
   const openAddAcct = () => {
     stopQrPoll(); state.editingAccount = null;
+    state.draftProviderId = 'dot'; state.draftAlias = ''; state.draftProxy = ''; state.draftCookie = ''; state.draftMobile = ''; state.smsError = '';
     state.qrImg = ''; state.qrToken = ''; state.harkAuthUrl = ''; state.dotOauthUrl = ''; state.pendingDotOauth = null;
     state.modal = 'account'; render();
   };
   document.getElementById('quickAddAccountBtn')?.addEventListener('click', openAddAcct);
   document.getElementById('openAddAccountBtn')?.addEventListener('click', openAddAcct);
+  document.getElementById('emptyAddAccountBtn')?.addEventListener('click', openAddAcct);
   document.getElementById('openMaamImportBtn')?.addEventListener('click', () => { state.modal = 'maam'; render(); });
   document.getElementById('refreshAllBtn')?.addEventListener('click', async () => {
     showToast('正在批量刷新所有启用账号额度…');
@@ -1593,7 +1635,12 @@ function bindWorkbenchEvents() {
   document.querySelectorAll<HTMLElement>('[data-edit-acct]').forEach(btn => {
     btn.onclick = () => {
       stopQrPoll();
-      state.editingAccount = state.adminAccounts.find(x => x.uuid === btn.dataset.editAcct) || null;
+      const found = state.adminAccounts.find(x => x.uuid === btn.dataset.editAcct) || null;
+      state.editingAccount = found;
+      state.draftProviderId = found?.providerId || 'dot';
+      state.draftAlias = found?.alias || '';
+      state.draftProxy = found?.proxyUrl || '';
+      state.draftCookie = ''; state.draftMobile = ''; state.smsError = '';
       state.qrImg = ''; state.harkAuthUrl = ''; state.dotOauthUrl = ''; state.pendingDotOauth = null;
       state.modal = 'account'; render();
     };
@@ -1647,6 +1694,9 @@ function bindWorkbenchEvents() {
   const closeModal = () => { stopQrPoll(); state.modal = null; render(); };
   document.getElementById('closeModalBtn')?.addEventListener('click', closeModal);
   document.getElementById('cancelModalBtn')?.addEventListener('click', closeModal);
+  document.getElementById('modalBackdrop')?.addEventListener('click', e => {
+    if (e.target === e.currentTarget) closeModal();
+  });
 
   if (state.modal === 'notify') {
     document.getElementById('testSoundBtn')?.addEventListener('click', () => {
@@ -1699,47 +1749,73 @@ function bindWorkbenchEvents() {
 
   if (state.modal === 'account') {
     updateAccountModalVisibility();
-    document.getElementById('acctProvider')?.addEventListener('change', updateAccountModalVisibility);
+    const syncDrafts = () => {
+      const pSel = document.getElementById('acctProvider') as HTMLSelectElement | null;
+      if (pSel) state.draftProviderId = pSel.value;
+      const al = document.getElementById('acctAlias') as HTMLInputElement | null;
+      if (al) state.draftAlias = al.value;
+      const px = document.getElementById('acctProxy') as HTMLInputElement | null;
+      if (px) state.draftProxy = px.value;
+      const ck = document.getElementById('acctCookie') as HTMLTextAreaElement | null;
+      if (ck) state.draftCookie = ck.value;
+      const mb = document.getElementById('xdSmsMobile') as HTMLInputElement | null;
+      if (mb) state.draftMobile = mb.value;
+    };
+    document.getElementById('acctProvider')?.addEventListener('change', () => { syncDrafts(); updateAccountModalVisibility(); });
+    document.getElementById('acctAlias')?.addEventListener('input', syncDrafts);
+    document.getElementById('acctProxy')?.addEventListener('input', syncDrafts);
+    document.getElementById('acctCookie')?.addEventListener('input', syncDrafts);
+    document.getElementById('xdSmsMobile')?.addEventListener('input', syncDrafts);
 
     document.getElementById('startDotOauthBtn')?.addEventListener('click', async () => {
+      syncDrafts();
       try { const res = await api('/api/admin/dot/oauth/start', { method: 'POST' }); state.dotOauthState = res.state; state.dotOauthUrl = res.authUrl; render(); } catch (e: any) { showToast(e.message); }
     });
     document.getElementById('exchangeDotBtn')?.addEventListener('click', async () => {
+      syncDrafts();
       const callbackInput = (document.getElementById('dotCallbackInput') as HTMLInputElement)?.value.trim();
       if (!callbackInput) return showToast('请粘贴回调 URL');
       try {
-        const proxyUrl = (document.getElementById('acctProxy') as HTMLInputElement)?.value.trim() || undefined;
+        const proxyUrl = state.draftProxy.trim() || undefined;
         const res = await api('/api/admin/dot/oauth/exchange', { method: 'POST', body: JSON.stringify({ state: state.dotOauthState, callbackInput, proxyUrl }) });
         state.pendingDotOauth = res.dotOauth;
+        if (!state.draftAlias && res.email) state.draftAlias = res.email;
         showToast(`Dot OAuth 成功 (${res.email || res.planType || 'ChatGPT'})`);
         render();
-        const al = document.getElementById('acctAlias') as HTMLInputElement | null;
-        if (al && !al.value && res.email) al.value = res.email;
       } catch (e: any) { showToast(e.message); }
     });
 
     document.getElementById('sendXdSmsBtn')?.addEventListener('click', async () => {
-      const mobile = (document.getElementById('xdSmsMobile') as HTMLInputElement)?.value.trim();
+      syncDrafts();
+      state.smsError = '';
+      const mobile = state.draftMobile.trim();
       if (!mobile) return showToast('请输入手机号');
-      try { const proxyUrl = (document.getElementById('acctProxy') as HTMLInputElement)?.value.trim() || undefined; await api('/api/admin/xiaodou/sms/send', { method: 'POST', body: JSON.stringify({ mobile, proxyUrl }) }); showToast('短信验证码已发送'); } catch (e: any) { showToast(e.message); }
+      try {
+        const proxyUrl = state.draftProxy.trim() || undefined;
+        await api('/api/admin/xiaodou/sms/send', { method: 'POST', body: JSON.stringify({ mobile, proxyUrl }) });
+        showToast('短信验证码已发送');
+      } catch (e: any) { state.smsError = e.message; render(); showToast(e.message); }
     });
     document.getElementById('verifyXdSmsBtn')?.addEventListener('click', async () => {
-      const mobile = (document.getElementById('xdSmsMobile') as HTMLInputElement)?.value.trim();
+      syncDrafts();
+      state.smsError = '';
+      const mobile = state.draftMobile.trim();
       const code = (document.getElementById('xdSmsCode') as HTMLInputElement)?.value.trim();
       if (!mobile || !code) return showToast('请输入手机号和验证码');
       try {
-        const proxyUrl = (document.getElementById('acctProxy') as HTMLInputElement)?.value.trim() || undefined;
+        const proxyUrl = state.draftProxy.trim() || undefined;
         const res = await api('/api/admin/xiaodou/sms/verify', { method: 'POST', body: JSON.stringify({ mobile, code, proxyUrl }) });
-        const ck = document.getElementById('acctCookie') as HTMLTextAreaElement | null;
-        if (ck) ck.value = res.cookieHeader || '';
+        state.draftCookie = res.cookieHeader || '';
         showToast('小豆短信登录成功，已填入 Cookie');
-      } catch (e: any) { showToast(e.message); }
+        render();
+      } catch (e: any) { state.smsError = e.message; render(); showToast(e.message); }
     });
 
     document.getElementById('startXiaodouQrBtn')?.addEventListener('click', async () => {
+      syncDrafts();
       stopQrPoll();
       try {
-        const proxyUrl = (document.getElementById('acctProxy') as HTMLInputElement)?.value.trim() || undefined;
+        const proxyUrl = state.draftProxy.trim() || undefined;
         const res = await api('/api/admin/xiaodou/qr/start', { method: 'POST', body: JSON.stringify({ proxyUrl }) });
         state.qrToken = res.token;
         state.qrImg = res.qrPngBase64?.startsWith('data:') ? res.qrPngBase64 : `data:image/png;base64,${res.qrPngBase64}`;
@@ -1750,9 +1826,7 @@ function bindWorkbenchEvents() {
             const p = await api('/api/admin/xiaodou/qr/poll', { method: 'POST', body: JSON.stringify({ token: state.qrToken, proxyUrl }) });
             if (p.status === 'scanned') { state.qrStatus = '已扫码，请在手机上点击确认…'; render(); }
             else if (p.status === 'confirmed') {
-              stopQrPoll(); state.qrStatus = '登录成功，已自动填入 Cookie'; render();
-              const ck = document.getElementById('acctCookie') as HTMLTextAreaElement | null;
-              if (ck) ck.value = p.cookieHeader || '';
+              stopQrPoll(); state.qrStatus = '登录成功，已自动填入 Cookie'; state.draftCookie = p.cookieHeader || ''; render();
             } else if (p.status === 'expired' || p.status === 'failed') {
               stopQrPoll(); state.qrStatus = p.error || '二维码已过期'; render();
             }
@@ -1762,17 +1836,19 @@ function bindWorkbenchEvents() {
     });
 
     document.getElementById('startHarkOauthBtn')?.addEventListener('click', async () => {
-      try { const proxyUrl = (document.getElementById('acctProxy') as HTMLInputElement)?.value.trim() || undefined; const res = await api('/api/admin/hark/oauth/start', { method: 'POST', body: JSON.stringify({ proxyUrl }) }); state.harkNonce = res.nonce; state.harkAuthUrl = res.authUrl; render(); } catch (e: any) { showToast(e.message); }
+      syncDrafts();
+      try { const proxyUrl = state.draftProxy.trim() || undefined; const res = await api('/api/admin/hark/oauth/start', { method: 'POST', body: JSON.stringify({ proxyUrl }) }); state.harkNonce = res.nonce; state.harkAuthUrl = res.authUrl; render(); } catch (e: any) { showToast(e.message); }
     });
     document.getElementById('redeemHarkBtn')?.addEventListener('click', async () => {
+      syncDrafts();
       const callbackUrl = (document.getElementById('harkCallbackInput') as HTMLInputElement)?.value.trim();
       if (!callbackUrl) return showToast('请粘贴回调链接');
       try {
-        const proxyUrl = (document.getElementById('acctProxy') as HTMLInputElement)?.value.trim() || undefined;
+        const proxyUrl = state.draftProxy.trim() || undefined;
         const res = await api('/api/admin/hark/oauth/redeem', { method: 'POST', body: JSON.stringify({ nonce: state.harkNonce, callbackUrl, proxyUrl }) });
-        const ck = document.getElementById('acctCookie') as HTMLTextAreaElement | null;
-        if (ck) ck.value = res.cookieHeader || '';
+        state.draftCookie = res.cookieHeader || '';
         showToast('Hark Cookie 换取成功，点击保存即可');
+        render();
       } catch (e: any) { showToast(e.message); }
     });
 
