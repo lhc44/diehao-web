@@ -2602,7 +2602,7 @@ async fn send_and_stream_via_asb(
   })
 }
 
-async fn send_and_stream_with_session(
+pub async fn send_and_stream_with_session(
   proxy_url: Option<&Url>,
   session: &DotSessionInfo,
   prompt: &str,

@@ -2,12 +2,13 @@ use crate::auth::{
   hash_password, make_session_token, now_ms, resolve_request_user, verify_password, AuthUser,
   PublicUserInfo, StoredUser, UserRole, SESSION_COOKIE_NAME,
 };
-use crate::protocol_client::ProtocolOutcome;
+use crate::protocol_client::{DirectUploadAttachment, ProtocolOutcome};
+use crate::protocol_dot::DotOAuthCredentials;
 use crate::state::{
   provider_display_name, AdminAccountView, AppState, ChatMessage, PublicAccountView, WebAccount,
   WebGroup, WebGroupMember, WebNote, WebSettings,
 };
-use crate::storage::{ExternalAgentKind, ExternalAgentRecord};
+use crate::storage::{ExternalAgentKind, ExternalAgentRecord, GroupMediaAttachment};
 use async_stream::stream;
 use axum::extract::{Path, State};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
@@ -52,11 +53,18 @@ pub fn build_router(state: AppState) -> Router {
     )
     .route("/api/admin/xiaodou/qr/start", post(admin_xiaodou_qr_start))
     .route("/api/admin/xiaodou/qr/poll", post(admin_xiaodou_qr_poll))
+    .route("/api/admin/xiaodou/sms/send", post(admin_xiaodou_sms_send))
+    .route("/api/admin/xiaodou/sms/verify", post(admin_xiaodou_sms_verify))
     .route("/api/admin/hark/oauth/start", post(admin_hark_oauth_start))
     .route("/api/admin/hark/oauth/redeem", post(admin_hark_oauth_redeem))
+    .route("/api/admin/dot/oauth/start", post(admin_dot_oauth_start))
+    .route("/api/admin/dot/oauth/exchange", post(admin_dot_oauth_exchange))
+    .route("/api/admin/import/maam", post(admin_import_maam))
     .route("/api/admin/settings", get(admin_get_settings).put(admin_update_settings))
     .route("/api/admin/users", get(admin_list_users).post(admin_upsert_user))
     .route("/api/admin/users/:username", delete(admin_delete_user))
+    // External Bot Webhook (QQ / WeChat iLink / Custom Bot)
+    .route("/api/bot/webhook", post(bot_webhook_handler))
     .with_state(state)
 }
 
@@ -146,6 +154,7 @@ async fn get_me(State(state): State<AppState>, headers: HeaderMap) -> impl IntoR
       "authMode": u.auth_mode,
       "siteTitle": settings.site_title,
       "allowUserGroups": settings.allow_user_groups,
+      "allowAiNotes": settings.allow_ai_notes,
       "trustProxySso": state.auth.trust_proxy_sso
     })),
     None => Json(json!({
@@ -220,6 +229,7 @@ async fn run_account_turn(
   account: &WebAccount,
   prompt: &str,
   system_prompt_override: Option<&str>,
+  attachments: &[DirectUploadAttachment],
   clear_context: bool,
   progress_tx: mpsc::UnboundedSender<String>,
 ) -> Result<(String, Vec<crate::storage::GroupMediaAttachment>), String> {
@@ -256,7 +266,7 @@ async fn run_account_turn(
         proxy_url.as_ref(),
         &account.cookie_header,
         prompt,
-        &[],
+        attachments,
         Some(progress_tx),
         Some(&auto),
       )
@@ -269,7 +279,7 @@ async fn run_account_turn(
         &account.cookie_header,
         account.timezone.as_deref(),
         prompt,
-        &[],
+        attachments,
         account.bound_thread_url.as_deref(),
         Some(progress_tx),
       )
@@ -297,14 +307,26 @@ async fn run_account_turn(
       }
     }
     "dot" => {
-      let outcome = crate::protocol_dot::send_and_stream_reply(
-        proxy_url.as_ref(),
-        &account.cookie_header,
-        prompt,
-        account.bound_thread_url.as_deref(),
-        Some(progress_tx),
-      )
-      .await;
+      let outcome = if let Some(ref oauth) = account.dot_oauth {
+        let sess = oauth.to_session_info();
+        crate::protocol_dot::send_and_stream_with_session(
+          proxy_url.as_ref(),
+          &sess,
+          prompt,
+          account.bound_thread_url.as_deref(),
+          Some(progress_tx),
+        )
+        .await
+      } else {
+        crate::protocol_dot::send_and_stream_reply(
+          proxy_url.as_ref(),
+          &account.cookie_header,
+          prompt,
+          account.bound_thread_url.as_deref(),
+          Some(progress_tx),
+        )
+        .await
+      };
       outcome_to_result(outcome)
     }
     "xiaodou" => {
@@ -335,9 +357,15 @@ async fn run_account_turn(
         created_at_ms: account.created_at_ms.max(0) as u64,
       };
       let tx = progress_tx.clone();
-      let reply = crate::group_transport::execute_openai_api_turn(&ext, sys, prompt, move |delta| {
-        let _ = tx.send(delta);
-      })
+      let reply = crate::group_transport::execute_openai_api_turn_with_attachments(
+        &ext,
+        sys,
+        prompt,
+        attachments,
+        move |delta| {
+          let _ = tx.send(delta);
+        },
+      )
       .await?;
       Ok((reply, vec![]))
     }
@@ -360,6 +388,86 @@ fn outcome_to_result(
 
 // ==================== DIRECT CHAT SSE ====================
 
+fn attachments_to_media_previews(atts: &[DirectUploadAttachment]) -> Vec<GroupMediaAttachment> {
+  atts
+    .iter()
+    .map(|a| {
+      let lower_mime = a.mime_type.to_ascii_lowercase();
+      let lower_name = a.name.to_ascii_lowercase();
+      let kind = if lower_mime.starts_with("image/") {
+        "image"
+      } else if lower_mime == "application/pdf" || lower_name.ends_with(".pdf") {
+        "pdf"
+      } else {
+        "file"
+      };
+      let data_url = if a.data_base64.starts_with("data:") {
+        a.data_base64.clone()
+      } else {
+        format!("data:{};base64,{}", a.mime_type, a.data_base64)
+      };
+      GroupMediaAttachment {
+        kind: kind.to_string(),
+        url: data_url,
+        name: Some(a.name.clone()),
+        mime_type: Some(a.mime_type.clone()),
+        local_path: None,
+        text_preview: None,
+        size_bytes: Some(a.size as u64),
+        sync_blob_sha256: None,
+      }
+    })
+    .collect()
+}
+
+async fn maybe_apply_ai_note_appends(state: &AppState, owner: &str, text: &str) -> Vec<String> {
+  if !state.settings.read().await.allow_ai_notes {
+    return vec![];
+  }
+  let mut saved_titles = Vec::new();
+  let mut rest = text;
+  while let Some(start) = rest.find("[NOTE_APPEND:") {
+    let after_tag = &rest[start + 13..];
+    let Some(title_end) = after_tag.find(']') else { break };
+    let title = after_tag[..title_end].trim().to_string();
+    let content_start = &after_tag[title_end + 1..];
+    let Some(end_tag) = content_start.find("[/NOTE_APPEND]") else { break };
+    let body = content_start[..end_tag].trim().to_string();
+    rest = &content_start[end_tag + 14..];
+    if title.is_empty() || body.is_empty() {
+      continue;
+    }
+    {
+      let mut notes = state.notes.write().await;
+      if let Some(existing) = notes.iter_mut().find(|n| n.owner == owner && n.title == title) {
+        if !existing.content.is_empty() {
+          existing.content.push_str("\n\n");
+        }
+        existing.content.push_str(&body);
+        existing.updated_at_ms = now_ms();
+      } else {
+        notes.insert(
+          0,
+          WebNote {
+            id: Uuid::new_v4().to_string(),
+            owner: owner.to_string(),
+            title: title.clone(),
+            content: body,
+            pinned: false,
+            tags: vec!["AI整理".to_string()],
+            updated_at_ms: now_ms(),
+          },
+        );
+      }
+    }
+    saved_titles.push(title);
+  }
+  if !saved_titles.is_empty() {
+    let _ = state.save_notes().await;
+  }
+  saved_titles
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct ChatSendReq {
@@ -370,6 +478,8 @@ struct ChatSendReq {
   clear_context: bool,
   #[serde(default)]
   history_key: Option<String>,
+  #[serde(default)]
+  attachments: Vec<DirectUploadAttachment>,
 }
 
 async fn chat_send_sse(
@@ -419,6 +529,7 @@ async fn chat_send_sse(
     .history_key
     .unwrap_or_else(|| account.uuid.clone());
 
+  let user_media = attachments_to_media_previews(&req.attachments);
   let mut history = state.load_chat_history(&user.username, &history_key);
   let user_msg = ChatMessage {
     id: Uuid::new_v4().to_string(),
@@ -427,7 +538,7 @@ async fn chat_send_sse(
     sender_name: Some(user.username.clone()),
     provider_id: Some(account.provider_id.clone()),
     account_uuid: Some(account.uuid.clone()),
-    media: vec![],
+    media: user_media,
     created_at_ms: now_ms(),
   };
   history.push(user_msg);
@@ -438,6 +549,7 @@ async fn chat_send_sse(
   let acct_clone = account.clone();
   let username_clone = user.username.clone();
   let clear_ctx = req.clear_context;
+  let attachments_clone = req.attachments;
 
   let sse_stream = stream! {
     let meta = json!({
@@ -450,7 +562,7 @@ async fn chat_send_sse(
     yield Ok::<Event, Infallible>(Event::default().event("meta").data(meta.to_string()));
 
     let handle = tokio::spawn(async move {
-      run_account_turn(&state_clone, &acct_clone, &prompt, None, clear_ctx, tx).await
+      run_account_turn(&state_clone, &acct_clone, &prompt, None, &attachments_clone, clear_ctx, tx).await
     });
 
     let mut last_sent = String::new();
@@ -464,6 +576,10 @@ async fn chat_send_sse(
 
     match handle.await {
       Ok(Ok((final_text, media))) => {
+        let saved_notes = maybe_apply_ai_note_appends(&state, &username_clone, &final_text).await;
+        if !saved_notes.is_empty() {
+          yield Ok(Event::default().event("note_saved").data(json!({ "titles": saved_notes }).to_string()));
+        }
         let mut h = state.load_chat_history(&username_clone, &history_key);
         let msg = ChatMessage {
           id: Uuid::new_v4().to_string(),
@@ -625,6 +741,8 @@ struct GroupSendReq {
   prompt: String,
   #[serde(default)]
   mode: Option<String>,
+  #[serde(default)]
+  attachments: Vec<DirectUploadAttachment>,
 }
 
 async fn group_send_sse(
@@ -657,7 +775,7 @@ async fn group_send_sse(
       sender_name: Some(user.username.clone()),
       provider_id: None,
       account_uuid: None,
-      media: vec![],
+      media: attachments_to_media_previews(&req.attachments),
       created_at_ms: now_ms(),
     };
     g.messages.push(user_msg);
@@ -702,11 +820,225 @@ async fn group_send_sse(
   let mode = req.mode.unwrap_or_else(|| group.mode.clone());
   let shared_ctx = group.shared_context.clone();
   let group_id = group.id.clone();
+  let commander_uuid_cfg = group.commander_uuid.clone();
+  let req_attachments = req.attachments;
 
   let sse_stream = stream! {
     let mut collected_replies: Vec<(String, String)> = Vec::new();
 
-    if mode == "review" || mode == "a2a" {
+    if mode == "commander" && mentioned.len() >= 2 {
+      // Phase 1: Commander decomposes task
+      let cmd_idx = commander_uuid_cfg
+        .as_deref()
+        .and_then(|cid| mentioned.iter().position(|(_, a)| a.uuid == cid))
+        .unwrap_or(0);
+      let (cmd_member, cmd_acct) = mentioned[cmd_idx].clone();
+      let workers: Vec<(WebGroupMember, WebAccount)> = mentioned
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| *i != cmd_idx)
+        .map(|(_, pair)| pair.clone())
+        .collect();
+
+      let roster = workers
+        .iter()
+        .enumerate()
+        .map(|(i, (m, a))| {
+          let role_note = if m.role_prompt.trim().is_empty() {
+            "通用协作成员".to_string()
+          } else {
+            m.role_prompt.trim().to_string()
+          };
+          format!("- 成员{}「{}」({}): {}", i + 1, a.alias, provider_display_name(&a.provider_id), role_note)
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+
+      let mut plan_prompt = String::new();
+      if !shared_ctx.trim().is_empty() {
+        plan_prompt.push_str(&format!("[共享背景]\n{}\n\n", shared_ctx.trim()));
+      }
+      plan_prompt.push_str(&format!(
+        "你是本群的「指挥官」。请根据用户目标，将任务拆解并分配给以下执行成员，简洁输出分工方案：\n{}\n\n[用户任务]\n{}",
+        roster, prompt
+      ));
+
+      let plan_key = format!("cmd_plan_{}", cmd_acct.uuid);
+      yield Ok::<Event, Infallible>(Event::default().event("member_start").data(json!({
+        "accountUuid": plan_key,
+        "alias": format!("🎖️ {}（指挥官拆解）", cmd_acct.alias),
+        "providerId": cmd_acct.provider_id
+      }).to_string()));
+
+      let (ptx, mut prx) = mpsc::unbounded_channel::<String>();
+      let st1 = state.clone();
+      let ac1 = cmd_acct.clone();
+      let atts1 = req_attachments.clone();
+      let cmd_role = cmd_member.role_prompt.clone();
+      let h1 = tokio::spawn(async move {
+        run_account_turn(&st1, &ac1, &plan_prompt, Some(&cmd_role), &atts1, false, ptx).await
+      });
+      let mut last_p = String::new();
+      while let Some(c) = prx.recv().await {
+        if c != last_p {
+          last_p = c.clone();
+          yield Ok(Event::default().event("member_delta").data(json!({
+            "accountUuid": plan_key,
+            "alias": format!("🎖️ {}（指挥官拆解）", cmd_acct.alias),
+            "text": c
+          }).to_string()));
+        }
+      }
+      let plan_text = match h1.await {
+        Ok(Ok((txt, media))) => {
+          let msg = ChatMessage {
+            id: Uuid::new_v4().to_string(),
+            role: "assistant".to_string(),
+            content: txt.clone(),
+            sender_name: Some(format!("🎖️ {}（指挥官拆解）", cmd_acct.alias)),
+            provider_id: Some(cmd_acct.provider_id.clone()),
+            account_uuid: Some(plan_key.clone()),
+            media,
+            created_at_ms: now_ms(),
+          };
+          append_group_msg(&state, &group_id, msg.clone()).await;
+          yield Ok(Event::default().event("member_done").data(serde_json::to_string(&msg).unwrap_or_default()));
+          txt
+        }
+        Ok(Err(e)) => {
+          yield Ok(Event::default().event("member_error").data(json!({ "accountUuid": plan_key, "alias": cmd_acct.alias, "error": e }).to_string()));
+          String::new()
+        }
+        Err(e) => {
+          yield Ok(Event::default().event("member_error").data(json!({ "accountUuid": plan_key, "alias": cmd_acct.alias, "error": e.to_string() }).to_string()));
+          String::new()
+        }
+      };
+
+      // Phase 2: Workers execute in parallel
+      let (ev_tx, mut ev_rx) = mpsc::unbounded_channel::<(String, Value)>();
+      let mut worker_handles = Vec::new();
+      let worker_results: std::sync::Arc<tokio::sync::Mutex<Vec<(String, String)>>> =
+        std::sync::Arc::new(tokio::sync::Mutex::new(Vec::new()));
+
+      for (member, acct) in workers {
+        let mut w_prompt = String::new();
+        if !shared_ctx.trim().is_empty() {
+          w_prompt.push_str(&format!("[共享背景]\n{}\n\n", shared_ctx.trim()));
+        }
+        if !member.role_prompt.trim().is_empty() {
+          w_prompt.push_str(&format!("[你的角色人设]\n{}\n\n", member.role_prompt.trim()));
+        }
+        w_prompt.push_str(&format!(
+          "[用户总目标]\n{}\n\n[指挥官分工方案]\n{}\n\n请作为成员「{}」聚焦完成你的分工部分：",
+          prompt, plan_text, acct.alias
+        ));
+        let _ = ev_tx.send(("member_start".to_string(), json!({
+          "accountUuid": acct.uuid,
+          "alias": acct.alias,
+          "providerId": acct.provider_id
+        })));
+        let st = state.clone();
+        let ac = acct.clone();
+        let gid = group_id.clone();
+        let etx = ev_tx.clone();
+        let atts_w = req_attachments.clone();
+        let role_sys = member.role_prompt.clone();
+        let wr = worker_results.clone();
+        worker_handles.push(tokio::spawn(async move {
+          let (tx2, mut rx2) = mpsc::unbounded_channel::<String>();
+          let etx_d = etx.clone();
+          let u_d = ac.uuid.clone();
+          let a_d = ac.alias.clone();
+          let fwd = tokio::spawn(async move {
+            let mut last = String::new();
+            while let Some(c) = rx2.recv().await {
+              if c != last {
+                last = c.clone();
+                let _ = etx_d.send(("member_delta".to_string(), json!({ "accountUuid": u_d, "alias": a_d, "text": c })));
+              }
+            }
+          });
+          let res = run_account_turn(&st, &ac, &w_prompt, Some(&role_sys), &atts_w, false, tx2).await;
+          let _ = fwd.await;
+          match res {
+            Ok((text, media)) => {
+              wr.lock().await.push((ac.alias.clone(), text.clone()));
+              let msg = ChatMessage {
+                id: Uuid::new_v4().to_string(),
+                role: "assistant".to_string(),
+                content: text,
+                sender_name: Some(ac.alias.clone()),
+                provider_id: Some(ac.provider_id.clone()),
+                account_uuid: Some(ac.uuid.clone()),
+                media,
+                created_at_ms: now_ms(),
+              };
+              append_group_msg(&st, &gid, msg.clone()).await;
+              let _ = etx.send(("member_done".to_string(), serde_json::to_value(&msg).unwrap_or_default()));
+            }
+            Err(e) => {
+              let _ = etx.send(("member_error".to_string(), json!({ "accountUuid": ac.uuid, "alias": ac.alias, "error": e })));
+            }
+          }
+        }));
+      }
+      drop(ev_tx);
+      while let Some((ev_name, val)) = ev_rx.recv().await {
+        yield Ok(Event::default().event(ev_name).data(val.to_string()));
+      }
+      for h in worker_handles {
+        let _ = h.await;
+      }
+
+      // Phase 3: Commander synthesizes final conclusion
+      let collected = worker_results.lock().await.clone();
+      if !collected.is_empty() {
+        let mut synth_prompt = format!("[用户原始任务]\n{}\n\n[各成员执行汇报]\n", prompt);
+        for (name, txt) in &collected {
+          synth_prompt.push_str(&format!("--- {} ---\n{}\n\n", name, txt));
+        }
+        synth_prompt.push_str("请你作为「指挥官」汇总以上各成员成果，去伪存真，输出结构化的最终交付结论：");
+
+        let synth_key = format!("cmd_synth_{}", cmd_acct.uuid);
+        yield Ok(Event::default().event("member_start").data(json!({
+          "accountUuid": synth_key,
+          "alias": format!("🏆 {}（指挥官汇总）", cmd_acct.alias),
+          "providerId": cmd_acct.provider_id
+        }).to_string()));
+        let (stx, mut srx) = mpsc::unbounded_channel::<String>();
+        let st3 = state.clone();
+        let ac3 = cmd_acct.clone();
+        let h3 = tokio::spawn(async move {
+          run_account_turn(&st3, &ac3, &synth_prompt, None, &[], false, stx).await
+        });
+        let mut last_s = String::new();
+        while let Some(c) = srx.recv().await {
+          if c != last_s {
+            last_s = c.clone();
+            yield Ok(Event::default().event("member_delta").data(json!({
+              "accountUuid": synth_key,
+              "alias": format!("🏆 {}（指挥官汇总）", cmd_acct.alias),
+              "text": c
+            }).to_string()));
+          }
+        }
+        if let Ok(Ok((txt, media))) = h3.await {
+          let msg = ChatMessage {
+            id: Uuid::new_v4().to_string(),
+            role: "assistant".to_string(),
+            content: txt,
+            sender_name: Some(format!("🏆 {}（指挥官汇总）", cmd_acct.alias)),
+            provider_id: Some(cmd_acct.provider_id.clone()),
+            account_uuid: Some(synth_key),
+            media,
+            created_at_ms: now_ms(),
+          };
+          append_group_msg(&state, &group_id, msg.clone()).await;
+          yield Ok(Event::default().event("member_done").data(serde_json::to_string(&msg).unwrap_or_default()));
+        }
+      }
+    } else if mode == "review" || mode == "a2a" {
       // Sequential chain
       for (member, acct) in mentioned {
         let mut full_prompt = String::new();
@@ -738,8 +1070,9 @@ async fn group_send_sse(
         let st = state.clone();
         let ac = acct.clone();
         let role_sys = member.role_prompt.clone();
+        let atts_c = req_attachments.clone();
         let handle = tokio::spawn(async move {
-          run_account_turn(&st, &ac, &full_prompt, Some(&role_sys), false, tx).await
+          run_account_turn(&st, &ac, &full_prompt, Some(&role_sys), &atts_c, false, tx).await
         });
 
         let mut last = String::new();
@@ -787,7 +1120,7 @@ async fn group_send_sse(
         }
       }
     } else {
-      // Parallel (or commander fallback -> parallel + synthesis)
+      // Parallel
       let (ev_tx, mut ev_rx) = mpsc::unbounded_channel::<(String, Value)>();
       let mut handles = Vec::new();
       for (member, acct) in mentioned {
@@ -811,6 +1144,7 @@ async fn group_send_sse(
         let gid = group_id.clone();
         let etx = ev_tx.clone();
         let role_sys = member.role_prompt.clone();
+        let atts_c = req_attachments.clone();
         handles.push(tokio::spawn(async move {
           let (ptx, mut prx) = mpsc::unbounded_channel::<String>();
           let etx_delta = etx.clone();
@@ -829,7 +1163,7 @@ async fn group_send_sse(
               }
             }
           });
-          let res = run_account_turn(&st, &ac, &full_prompt, Some(&role_sys), false, ptx).await;
+          let res = run_account_turn(&st, &ac, &full_prompt, Some(&role_sys), &atts_c, false, ptx).await;
           let _ = forward.await;
           match res {
             Ok((text, media)) => {
@@ -1017,6 +1351,8 @@ struct CreateAccountReq {
   #[serde(default)]
   cookie_header: String,
   #[serde(default)]
+  dot_oauth: Option<DotOAuthCredentials>,
+  #[serde(default)]
   base_url: String,
   #[serde(default)]
   api_key: String,
@@ -1058,6 +1394,7 @@ async fn admin_create_account(
     alias,
     enabled: req.enabled,
     cookie_header: req.cookie_header.trim().to_string(),
+    dot_oauth: req.dot_oauth,
     base_url: req.base_url.trim().to_string(),
     api_key: req.api_key.trim().to_string(),
     model: req.model.trim().to_string(),
@@ -1093,6 +1430,7 @@ struct UpdateAccountReq {
   alias: Option<String>,
   enabled: Option<bool>,
   cookie_header: Option<String>,
+  dot_oauth: Option<DotOAuthCredentials>,
   base_url: Option<String>,
   api_key: Option<String>,
   model: Option<String>,
@@ -1127,6 +1465,9 @@ async fn admin_update_account(
       if !cookie.trim().is_empty() {
         a.cookie_header = cookie.trim().to_string();
       }
+    }
+    if let Some(oauth) = req.dot_oauth {
+      a.dot_oauth = Some(oauth);
     }
     if let Some(base_url) = req.base_url {
       a.base_url = base_url.trim().to_string();
@@ -1221,8 +1562,9 @@ async fn refresh_single_account(state: &AppState, uuid: &str) -> Result<AdminAcc
       ProtocolOutcome::FallbackWebView(m) => ("error", Some(m), None, None, None, None),
       ProtocolOutcome::NeedsApproval { .. } => ("online", None, None, None, None, None),
     },
-    "dot" => match crate::protocol_dot::fetch_session_info(proxy_url.as_ref(), &acct.cookie_header).await {
-      ProtocolOutcome::Ok(sess) => {
+    "dot" => {
+      if let Some(ref oauth) = acct.dot_oauth {
+        let sess = oauth.to_session_info();
         let q = crate::protocol_dot::fetch_dot_quota(proxy_url.as_ref(), &sess).await;
         (
           "online",
@@ -1232,11 +1574,25 @@ async fn refresh_single_account(state: &AppState, uuid: &str) -> Result<AdminAcc
           q.remaining_percent.map(|p| p as f64),
           q.detail,
         )
+      } else {
+        match crate::protocol_dot::fetch_session_info(proxy_url.as_ref(), &acct.cookie_header).await {
+          ProtocolOutcome::Ok(sess) => {
+            let q = crate::protocol_dot::fetch_dot_quota(proxy_url.as_ref(), &sess).await;
+            (
+              "online",
+              None,
+              sess.email.or(sess.display_name),
+              q.summary,
+              q.remaining_percent.map(|p| p as f64),
+              q.detail,
+            )
+          }
+          ProtocolOutcome::NeedsAuth(m) => ("needs_auth", Some(m), None, None, None, None),
+          ProtocolOutcome::FallbackWebView(m) => ("error", Some(m), None, None, None, None),
+          ProtocolOutcome::NeedsApproval { .. } => ("online", None, None, None, None, None),
+        }
       }
-      ProtocolOutcome::NeedsAuth(m) => ("needs_auth", Some(m), None, None, None, None),
-      ProtocolOutcome::FallbackWebView(m) => ("error", Some(m), None, None, None, None),
-      ProtocolOutcome::NeedsApproval { .. } => ("online", None, None, None, None, None),
-    },
+    }
     "xiaodou" => match crate::protocol_xiaodou::fetch_account_status(proxy_url.as_ref(), &acct.cookie_header).await {
       ProtocolOutcome::Ok(s) => (
         "online",
@@ -1639,4 +1995,334 @@ async fn admin_delete_user(
   }
   let _ = state.save_users().await;
   Json(json!({ "ok": true })).into_response()
+}
+
+// ==================== V0.2: XIAODOU SMS, DOT OAUTH, .MAAM IMPORT, BOT WEBHOOK & BG QUOTA ====================
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct XiaodouSmsSendReq {
+  mobile: String,
+  proxy_url: Option<String>,
+}
+
+async fn admin_xiaodou_sms_send(
+  State(state): State<AppState>,
+  headers: HeaderMap,
+  Json(req): Json<XiaodouSmsSendReq>,
+) -> Response {
+  if let Err(r) = require_admin(&state, &headers).await {
+    return r;
+  }
+  let proxy_url = req
+    .proxy_url
+    .as_deref()
+    .and_then(|s| url::Url::parse(s.trim()).ok());
+  match crate::protocol_xiaodou::send_sms_code(proxy_url.as_ref(), &req.mobile).await {
+    Ok(res) => {
+      state
+        .xiaodou_sms_pending
+        .write()
+        .await
+        .insert(req.mobile.trim().to_string(), res.session_cookies);
+      Json(json!({ "ok": true, "retryAfterSecs": res.retry_after_secs })).into_response()
+    }
+    Err(e) => json_err(StatusCode::BAD_GATEWAY, e),
+  }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct XiaodouSmsVerifyReq {
+  mobile: String,
+  code: String,
+  proxy_url: Option<String>,
+}
+
+async fn admin_xiaodou_sms_verify(
+  State(state): State<AppState>,
+  headers: HeaderMap,
+  Json(req): Json<XiaodouSmsVerifyReq>,
+) -> Response {
+  if let Err(r) = require_admin(&state, &headers).await {
+    return r;
+  }
+  let pre_cookies = state
+    .xiaodou_sms_pending
+    .read()
+    .await
+    .get(req.mobile.trim())
+    .cloned()
+    .unwrap_or_default();
+  let proxy_url = req
+    .proxy_url
+    .as_deref()
+    .and_then(|s| url::Url::parse(s.trim()).ok());
+  match crate::protocol_xiaodou::verify_sms_login(
+    proxy_url.as_ref(),
+    &req.mobile,
+    &req.code,
+    &pre_cookies,
+  )
+  .await
+  {
+    Ok(res) => {
+      state.xiaodou_sms_pending.write().await.remove(req.mobile.trim());
+      let cookie_header = res
+        .cookies
+        .iter()
+        .map(|c| format!("{}={}", c.name, c.value))
+        .collect::<Vec<_>>()
+        .join("; ");
+      Json(json!({ "ok": true, "cookieHeader": cookie_header })).into_response()
+    }
+    Err(e) => json_err(StatusCode::BAD_REQUEST, e),
+  }
+}
+
+async fn admin_dot_oauth_start(State(state): State<AppState>, headers: HeaderMap) -> Response {
+  if let Err(r) = require_admin(&state, &headers).await {
+    return r;
+  }
+  use base64::Engine as _;
+  use rand::RngCore as _;
+  use sha2::Digest as _;
+
+  let mut v_bytes = [0u8; 32];
+  let mut s_bytes = [0u8; 16];
+  rand::thread_rng().fill_bytes(&mut v_bytes);
+  rand::thread_rng().fill_bytes(&mut s_bytes);
+  let verifier = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(v_bytes);
+  let challenge =
+    base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(sha2::Sha256::digest(verifier.as_bytes()));
+  let oauth_state = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(s_bytes);
+  let redirect_uri = format!(
+    "http://localhost:{}{}",
+    crate::protocol_dot::DOT_OAUTH_PORTS[0],
+    crate::protocol_dot::DOT_OAUTH_CALLBACK_PATH
+  );
+  let auth_url =
+    crate::protocol_dot::build_oauth_authorize_url(&redirect_uri, &challenge, &oauth_state);
+  state
+    .dot_oauth_pending
+    .write()
+    .await
+    .insert(oauth_state.clone(), (verifier, redirect_uri));
+  Json(json!({
+    "ok": true,
+    "state": oauth_state,
+    "authUrl": auth_url
+  }))
+  .into_response()
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct DotOAuthExchangeReq {
+  state: String,
+  callback_input: String,
+  proxy_url: Option<String>,
+}
+
+async fn admin_dot_oauth_exchange(
+  State(state): State<AppState>,
+  headers: HeaderMap,
+  Json(req): Json<DotOAuthExchangeReq>,
+) -> Response {
+  if let Err(r) = require_admin(&state, &headers).await {
+    return r;
+  }
+  let Some((verifier, redirect_uri)) = state.dot_oauth_pending.write().await.remove(&req.state)
+  else {
+    return json_err(StatusCode::BAD_REQUEST, "Dot OAuth 会话已过期，请重新生成授权链接");
+  };
+  let parsed = match crate::protocol_dot::parse_manual_callback_input(&req.callback_input) {
+    Ok(p) => p,
+    Err(e) => return json_err(StatusCode::BAD_REQUEST, e),
+  };
+  let proxy = req
+    .proxy_url
+    .as_deref()
+    .and_then(|s| url::Url::parse(s.trim()).ok())
+    .or(None);
+  let effective_proxy = if proxy.is_some() {
+    proxy
+  } else {
+    state
+      .settings
+      .read()
+      .await
+      .default_proxy_url
+      .as_deref()
+      .and_then(|s| url::Url::parse(s).ok())
+  };
+  match parsed {
+    crate::protocol_dot::DotManualCallbackInput::AccessToken(token) => {
+      let creds = crate::protocol_dot::credentials_from_tokens(token, None, None, None);
+      Json(json!({
+        "ok": true,
+        "dotOauth": creds,
+        "email": creds.email,
+        "planType": creds.plan_type
+      }))
+      .into_response()
+    }
+    crate::protocol_dot::DotManualCallbackInput::AuthCode { code, .. } => {
+      match crate::protocol_dot::exchange_oauth_code(
+        effective_proxy.as_ref(),
+        &code,
+        &verifier,
+        &redirect_uri,
+      )
+      .await
+      {
+        Ok(creds) => Json(json!({
+          "ok": true,
+          "dotOauth": creds,
+          "email": creds.email,
+          "planType": creds.plan_type
+        }))
+        .into_response(),
+        Err(e) => json_err(StatusCode::BAD_GATEWAY, e),
+      }
+    }
+  }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct MaamImportReq {
+  bundle_json: String,
+  passphrase: String,
+}
+
+async fn admin_import_maam(
+  State(state): State<AppState>,
+  headers: HeaderMap,
+  Json(req): Json<MaamImportReq>,
+) -> Response {
+  let admin = match require_admin(&state, &headers).await {
+    Ok(u) => u,
+    Err(r) => return r,
+  };
+  match crate::maam_import::import_maam_backup(
+    &state,
+    &admin.username,
+    &req.bundle_json,
+    &req.passphrase,
+  )
+  .await
+  {
+    Ok(summary) => Json(json!({ "ok": true, "summary": summary })).into_response(),
+    Err(e) => json_err(StatusCode::BAD_REQUEST, e),
+  }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct BotWebhookReq {
+  #[serde(default)]
+  secret: String,
+  #[serde(default)]
+  sender_id: String,
+  prompt: String,
+  #[serde(default)]
+  provider_id: Option<String>,
+}
+
+async fn bot_webhook_handler(
+  State(state): State<AppState>,
+  headers: HeaderMap,
+  Json(req): Json<BotWebhookReq>,
+) -> Response {
+  let settings = state.settings.read().await.clone();
+  if !settings.bot_webhook_enabled {
+    return json_err(StatusCode::FORBIDDEN, "外部机器人通道未启用");
+  }
+  let supplied_secret = headers
+    .get("x-bot-secret")
+    .and_then(|v| v.to_str().ok())
+    .map(str::trim)
+    .filter(|s| !s.is_empty())
+    .unwrap_or(req.secret.trim());
+  if settings.bot_webhook_secret.trim().is_empty()
+    || !crate::auth::constant_time_eq(
+      supplied_secret.as_bytes(),
+      settings.bot_webhook_secret.trim().as_bytes(),
+    )
+  {
+    return json_err(StatusCode::UNAUTHORIZED, "Bot Secret 校验失败");
+  }
+  if !settings.bot_whitelist.is_empty()
+    && !settings.bot_whitelist.iter().any(|w| w.trim() == req.sender_id.trim())
+  {
+    return json_err(StatusCode::FORBIDDEN, "发送者不在白名单中");
+  }
+  let pid = req
+    .provider_id
+    .as_deref()
+    .map(str::trim)
+    .filter(|s| !s.is_empty())
+    .unwrap_or(if settings.bot_default_provider.trim().is_empty() {
+      "dot"
+    } else {
+      settings.bot_default_provider.trim()
+    })
+    .to_string();
+
+  let selected = {
+    let accounts = state.accounts.read().await;
+    let mut cands: Vec<&WebAccount> = accounts
+      .iter()
+      .filter(|a| a.provider_id == pid && a.enabled && a.online_status != "needs_auth")
+      .collect();
+    cands.sort_by(|a, b| {
+      b.quota_percent
+        .unwrap_or(-1.0)
+        .partial_cmp(&a.quota_percent.unwrap_or(-1.0))
+        .unwrap_or(std::cmp::Ordering::Equal)
+    });
+    cands.first().cloned().cloned()
+  };
+  let Some(acct) = selected else {
+    return json_err(StatusCode::NOT_FOUND, format!("渠道 {pid} 暂无可用账号"));
+  };
+  let (tx, _rx) = mpsc::unbounded_channel::<String>();
+  match run_account_turn(&state, &acct, req.prompt.trim(), None, &[], false, tx).await {
+    Ok((reply, media)) => Json(json!({
+      "ok": true,
+      "reply": reply,
+      "alias": acct.alias,
+      "providerId": acct.provider_id,
+      "media": media
+    }))
+    .into_response(),
+    Err(e) => json_err(StatusCode::BAD_GATEWAY, e),
+  }
+}
+
+pub async fn run_background_quota_refresh(state: AppState) {
+  let mut last_run = std::time::Instant::now();
+  loop {
+    tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+    let mins = state.settings.read().await.quota_refresh_interval_mins;
+    if mins == 0 {
+      continue;
+    }
+    if last_run.elapsed().as_secs() < mins * 60 {
+      continue;
+    }
+    last_run = std::time::Instant::now();
+    let uuids: Vec<String> = state
+      .accounts
+      .read()
+      .await
+      .iter()
+      .filter(|a| a.enabled && a.provider_id != "openai_api")
+      .map(|a| a.uuid.clone())
+      .collect();
+    for u in uuids {
+      let _ = refresh_single_account(&state, &u).await;
+    }
+  }
 }

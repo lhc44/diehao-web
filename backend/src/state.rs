@@ -1,4 +1,6 @@
 use crate::auth::{hash_password, now_ms, AuthConfig, StoredUser, UserRole};
+use crate::platform::ImportedCookieSpec;
+use crate::protocol_dot::DotOAuthCredentials;
 use crate::protocol_hark::HarkPkceStart;
 use crate::storage::{CueAgentProfile, GroupMediaAttachment, QuotaDetail};
 use serde::{Deserialize, Serialize};
@@ -18,6 +20,8 @@ pub struct WebAccount {
   pub enabled: bool,
   #[serde(default)]
   pub cookie_header: String,
+  #[serde(default)]
+  pub dot_oauth: Option<DotOAuthCredentials>,
   #[serde(default)]
   pub base_url: String,
   #[serde(default)]
@@ -126,6 +130,7 @@ pub struct AdminAccountView {
   pub alias: String,
   pub enabled: bool,
   pub has_cookie: bool,
+  pub has_dot_oauth: bool,
   pub has_api_key: bool,
   pub base_url: String,
   pub model: String,
@@ -152,6 +157,7 @@ impl From<&WebAccount> for AdminAccountView {
       alias: a.alias.clone(),
       enabled: a.enabled,
       has_cookie: !a.cookie_header.trim().is_empty(),
+      has_dot_oauth: a.dot_oauth.is_some(),
       has_api_key: !a.api_key.trim().is_empty(),
       base_url: a.base_url.clone(),
       model: a.model.clone(),
@@ -186,6 +192,22 @@ pub struct WebSettings {
   pub auto_approve_safe_tools: bool,
   #[serde(default = "default_true")]
   pub allow_user_groups: bool,
+  #[serde(default = "default_quota_interval")]
+  pub quota_refresh_interval_mins: u64,
+  #[serde(default = "default_true")]
+  pub allow_ai_notes: bool,
+  #[serde(default)]
+  pub bot_webhook_enabled: bool,
+  #[serde(default)]
+  pub bot_webhook_secret: String,
+  #[serde(default)]
+  pub bot_default_provider: String,
+  #[serde(default)]
+  pub bot_whitelist: Vec<String>,
+}
+
+fn default_quota_interval() -> u64 {
+  30
 }
 
 fn default_site_title() -> String {
@@ -205,6 +227,12 @@ impl Default for WebSettings {
       default_proxy_url: env_proxy,
       auto_approve_safe_tools: true,
       allow_user_groups: true,
+      quota_refresh_interval_mins: default_quota_interval(),
+      allow_ai_notes: true,
+      bot_webhook_enabled: false,
+      bot_webhook_secret: String::new(),
+      bot_default_provider: "dot".to_string(),
+      bot_whitelist: vec![],
     }
   }
 }
@@ -288,6 +316,8 @@ pub struct AppState {
   pub groups: Arc<RwLock<Vec<WebGroup>>>,
   pub notes: Arc<RwLock<Vec<WebNote>>>,
   pub hark_oauth_pending: Arc<RwLock<HashMap<String, HarkPkceStart>>>,
+  pub xiaodou_sms_pending: Arc<RwLock<HashMap<String, Vec<ImportedCookieSpec>>>>,
+  pub dot_oauth_pending: Arc<RwLock<HashMap<String, (String, String)>>>,
 }
 
 impl AppState {
@@ -311,6 +341,8 @@ impl AppState {
       groups: Arc::new(RwLock::new(groups)),
       notes: Arc::new(RwLock::new(notes)),
       hark_oauth_pending: Arc::new(RwLock::new(HashMap::new())),
+      xiaodou_sms_pending: Arc::new(RwLock::new(HashMap::new())),
+      dot_oauth_pending: Arc::new(RwLock::new(HashMap::new())),
     }
   }
 

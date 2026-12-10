@@ -3,6 +3,7 @@
 mod auth;
 mod group_orchestrator;
 mod group_transport;
+mod maam_import;
 mod platform;
 mod protocol_client;
 mod protocol_cue;
@@ -34,6 +35,7 @@ async fn main() {
   );
 
   let state = AppState::init(data_dir.clone());
+  tokio::spawn(routes::run_background_quota_refresh(state.clone()));
   println!(
     "[diehao-web] starting on http://{} (data_dir={}, static_dir={}, trust_proxy_sso={})",
     bind_addr,

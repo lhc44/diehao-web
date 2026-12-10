@@ -897,3 +897,96 @@ html, body, #app {
   .workbench.mobile-show-list .main-panel { display: none; }
   .msg-row { max-width: 94%; }
 }
+
+/* V0.2: Attachments, PDF Preview, Member Roles & Notify Popover */
+.att-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.att-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  border: 1px solid rgba(59, 130, 246, 0.35);
+}
+
+.att-pill button {
+  border: none;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  font-weight: 700;
+}
+
+.pdf-card {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: var(--bg-card);
+  border: 1px solid var(--border-strong);
+  color: var(--text);
+  cursor: pointer;
+  font-size: 12.5px;
+}
+
+.pdf-card:hover {
+  border-color: var(--accent);
+}
+
+.pdf-modal-box {
+  width: 92vw;
+  max-width: 960px;
+  height: 86vh;
+  background: var(--bg-card);
+  border: 1px solid var(--border-strong);
+  border-radius: 16px;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.pdf-modal-box iframe {
+  flex: 1;
+  width: 100%;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: #fff;
+}
+
+.msg-actions {
+  display: flex;
+  gap: 6px;
+  margin-top: 2px;
+  opacity: 0.72;
+}
+
+.msg-actions:hover {
+  opacity: 1;
+}
+
+.member-role-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  border-radius: 9px;
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+}
+
+.member-role-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
