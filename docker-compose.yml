@@ -1,0 +1,20 @@
+services:
+  diehao-web:
+    build: .
+    image: diehao-web:latest
+    container_name: diehao-web
+    restart: unless-stopped
+    mem_limit: 512m
+    ports:
+      - "8788:8788"
+    environment:
+      BIND_ADDR: "0.0.0.0:8788"
+      DATA_DIR: "/data"
+      STATIC_DIR: "/app/static"
+      ADMIN_USER: "${ADMIN_USER:-admin}"
+      ADMIN_PASS: "${ADMIN_PASS:-admin123456}"
+      DEFAULT_OUTBOUND_PROXY: "${DEFAULT_OUTBOUND_PROXY:-}"
+      TRUST_PROXY_SSO: "${TRUST_PROXY_SSO:-false}"
+      SSO_PROXY_SECRET: "${SSO_PROXY_SECRET:-}"
+    volumes:
+      - ./data:/data
