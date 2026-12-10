@@ -570,6 +570,12 @@ fn extract_text_from_blocks(blocks: &[Value]) -> String {
         continue;
       }
     }
+    if let Some(txt) = content.get("text").and_then(|v| v.as_str()) {
+      if !txt.is_empty() {
+        parts.push(txt.to_string());
+        continue;
+      }
+    }
     if let Some(code) = content
       .get("code_block")
       .and_then(|c| c.get("code"))
@@ -1049,6 +1055,14 @@ impl XiaodouSseAccumulator {
             }
           }
         }
+        if let Some(msg_obj) = pv.get("message") {
+          if msg_obj.get("user_type").and_then(|v| v.as_i64()) != Some(1) {
+            let txt = extract_text_from_message_obj(msg_obj);
+            if !txt.is_empty() {
+              self.upsert_block_text(top_block_id, &txt, overwrite);
+            }
+          }
+        }
         if let Some(txt) = pv
           .get("text_block")
           .and_then(|t| t.get("text"))
@@ -1254,16 +1268,24 @@ pub async fn send_and_stream_reply(
   let mut line_buf = Vec::<u8>::new();
   let mut cur_event = String::new();
   let mut cur_data_lines = Vec::<String>::new();
+  let mut logged_frames: usize = 0;
 
   let flush_frame = |ev: &mut String,
                      data_lines: &mut Vec<String>,
                      acc: &mut XiaodouSseAccumulator,
-                     tx: &Option<tokio::sync::mpsc::UnboundedSender<String>>| {
+                     tx: &Option<tokio::sync::mpsc::UnboundedSender<String>>,
+                     logged: &mut usize| {
     if data_lines.is_empty() && ev.is_empty() {
       return;
     }
     let data = data_lines.join("\n");
+    let had_text = !acc.combined_text().is_empty();
     let changed = acc.push_event(ev, &data);
+    if !had_text && *logged < 6 && !matches!(ev.trim(), "SSE_HEARTBEAT" | "SSE_LOADING_STATE" | "STREAM_TIMEOUT_CONTROL") {
+      *logged += 1;
+      let preview: String = data.chars().take(240).collect();
+      eprintln!("[xiaodou-sse] frame#{} ev={:?} changed={} text_len={} data={}", *logged, ev, changed, acc.combined_text().len(), preview);
+    }
     if changed {
       if let Some(sender) = tx {
         let cur = acc.combined_text();
@@ -1287,8 +1309,11 @@ pub async fn send_and_stream_reply(
             let line = String::from_utf8_lossy(&line_buf).to_string();
             line_buf.clear();
             if line.is_empty() {
-              flush_frame(&mut cur_event, &mut cur_data_lines, &mut acc, &progress_tx);
+              flush_frame(&mut cur_event, &mut cur_data_lines, &mut acc, &progress_tx, &mut logged_frames);
             } else if let Some(rest) = line.strip_prefix("event:") {
+              if !cur_data_lines.is_empty() {
+                flush_frame(&mut cur_event, &mut cur_data_lines, &mut acc, &progress_tx, &mut logged_frames);
+              }
               cur_event = rest.trim().to_string();
             } else if let Some(rest) = line.strip_prefix("data:") {
               cur_data_lines.push(rest.trim_start().to_string());
@@ -1318,7 +1343,7 @@ pub async fn send_and_stream_reply(
       cur_data_lines.push(rest.trim_start().to_string());
     }
   }
-  flush_frame(&mut cur_event, &mut cur_data_lines, &mut acc, &progress_tx);
+  flush_frame(&mut cur_event, &mut cur_data_lines, &mut acc, &progress_tx, &mut logged_frames);
 
   if let Some(code) = acc.error_code {
     if code == 710012001 || code == 710012002 {

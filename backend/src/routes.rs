@@ -1413,13 +1413,26 @@ async fn admin_create_account(
     created_at_ms: now_ms(),
   };
 
-  let view = AdminAccountView::from(&acct);
+  let new_uuid = acct.uuid.clone();
+  let should_check = acct.enabled
+    && (!acct.cookie_header.is_empty() || acct.dot_oauth.is_some() || !acct.api_key.is_empty());
+  let mut view = AdminAccountView::from(&acct);
   {
     let mut accounts = state.accounts.write().await;
     accounts.push(acct);
   }
   if let Err(e) = state.save_accounts().await {
     return json_err(StatusCode::INTERNAL_SERVER_ERROR, e);
+  }
+  if should_check {
+    if let Ok(Ok(refreshed)) = tokio::time::timeout(
+      std::time::Duration::from_secs(12),
+      refresh_single_account(&state, &new_uuid),
+    )
+    .await
+    {
+      view = refreshed;
+    }
   }
   Json(json!({ "ok": true, "account": view })).into_response()
 }
@@ -1448,7 +1461,14 @@ async fn admin_update_account(
   if let Err(r) = require_admin(&state, &headers).await {
     return r;
   }
-  let view = {
+  let cred_updated = req
+    .cookie_header
+    .as_deref()
+    .is_some_and(|s| !s.trim().is_empty())
+    || req.dot_oauth.is_some()
+    || req.api_key.as_deref().is_some_and(|s| !s.trim().is_empty())
+    || req.proxy_url.is_some();
+  let mut view = {
     let mut accounts = state.accounts.write().await;
     let Some(a) = accounts.iter_mut().find(|a| a.uuid == uuid) else {
       return json_err(StatusCode::NOT_FOUND, "账号不存在");
@@ -1492,6 +1512,16 @@ async fn admin_update_account(
     AdminAccountView::from(&*a)
   };
   let _ = state.save_accounts().await;
+  if cred_updated && view.enabled {
+    if let Ok(Ok(refreshed)) = tokio::time::timeout(
+      std::time::Duration::from_secs(12),
+      refresh_single_account(&state, &uuid),
+    )
+    .await
+    {
+      view = refreshed;
+    }
+  }
   Json(json!({ "ok": true, "account": view })).into_response()
 }
 
