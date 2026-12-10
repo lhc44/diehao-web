@@ -113,11 +113,57 @@ interface StandaloneUser {
 interface NotifyPrefs {
   soundEnabled: boolean;
   soundPack: 'glass' | 'bubble' | 'marimba' | 'piano';
-  volume: number; // 0.1 - 1.0
+  volume: number;
   browserNotify: boolean;
 }
 
 type NavTab = 'chat' | 'groups' | 'notes' | 'accounts' | 'settings';
+
+/* Crisp SF-Symbols-inspired SVG icon kit (zero emojis) */
+const IC = {
+  menu: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="3" y1="7" x2="21" y2="7"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="17" x2="21" y2="17"/></svg>`,
+  chat: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>`,
+  group: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>`,
+  note: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>`,
+  pool: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>`,
+  settings: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>`,
+  sun: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>`,
+  moon: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>`,
+  bell: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>`,
+  logout: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>`,
+  plus: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>`,
+  refresh: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>`,
+  upload: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>`,
+  clip: `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>`,
+  file: `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>`,
+  bolt: `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>`,
+  send: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>`,
+  search: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>`,
+  sliders: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/></svg>`,
+  trash: `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>`,
+  edit: `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>`,
+  bookmark: `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="m19 21-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/></svg>`,
+  close: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>`,
+  volume: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/></svg>`,
+  link: `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>`,
+  qr: `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><path d="M14 14h3v3h-3zM20 14v7h-3M14 20h3"/></svg>`,
+  layers: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/></svg>`,
+  activity: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>`,
+  gauge: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round"><path d="M12 14l4-4"/><path d="M3.34 19a10 10 0 1 1 17.32 0"/></svg>`,
+  shield: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>`,
+  webhook: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg>`,
+};
+
+function providerVisual(pid: string): { color: string; abbr: string } {
+  switch (pid) {
+    case 'dot': return { color: 'linear-gradient(135deg,#10b981,#059669)', abbr: 'DT' };
+    case 'muse': return { color: 'linear-gradient(135deg,#3b82f6,#6366f1)', abbr: 'MS' };
+    case 'xiaodou': return { color: 'linear-gradient(135deg,#06b6d4,#0284c7)', abbr: 'XD' };
+    case 'hark': return { color: 'linear-gradient(135deg,#8b5cf6,#ec4899)', abbr: 'HK' };
+    case 'cue': return { color: 'linear-gradient(135deg,#f59e0b,#ea580c)', abbr: 'CU' };
+    default: return { color: 'linear-gradient(135deg,#475569,#1e293b)', abbr: 'API' };
+  }
+}
 
 function loadNotifyPrefs(): NotifyPrefs {
   try {
@@ -136,7 +182,7 @@ function loadNotifyPrefs(): NotifyPrefs {
 const state = {
   me: null as MeInfo | null,
   tab: 'chat' as NavTab,
-  theme: (localStorage.getItem('diehao_theme') || 'dark') as 'dark' | 'light',
+  theme: (localStorage.getItem('diehao_theme') === 'tahoe' || localStorage.getItem('diehao_theme') === 'light' ? 'tahoe' : 'aurora') as 'aurora' | 'tahoe',
   notify: loadNotifyPrefs(),
   listCollapsed: false,
   mobileShowList: false,
@@ -160,7 +206,6 @@ const state = {
   editingUser: null as StandaloneUser | null,
   pdfPreviewUrl: '',
   pdfPreviewTitle: '',
-  // Onboarding helpers
   qrToken: '',
   qrImg: '',
   qrStatus: '',
@@ -173,8 +218,6 @@ const state = {
 };
 
 document.documentElement.setAttribute('data-theme', state.theme);
-
-// ==================== WEBAUDIO 4-PACK NOTIFICATION CHIMES ====================
 
 function playNotifySound(pack = state.notify.soundPack, vol = state.notify.volume) {
   try {
@@ -206,22 +249,14 @@ function playNotifySound(pack = state.notify.soundPack, vol = state.notify.volum
 }
 
 function triggerReplyNotification(title: string, body: string) {
-  if (state.notify.soundEnabled) {
-    playNotifySound();
-  }
+  if (state.notify.soundEnabled) playNotifySound();
   if (state.notify.browserNotify && document.hidden && 'Notification' in window && Notification.permission === 'granted') {
-    try {
-      new Notification(title, { body: body.slice(0, 120) });
-    } catch {}
+    try { new Notification(title, { body: body.slice(0, 120) }); } catch {}
   }
 }
 
 function esc(s: string): string {
-  return String(s ?? '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
+  return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
 
 function renderMarkdown(raw: string): string {
@@ -241,7 +276,7 @@ function showToast(msg: string) {
   el.className = 'toast';
   el.textContent = msg;
   document.body.appendChild(el);
-  setTimeout(() => el.remove(), 3000);
+  setTimeout(() => el.remove(), 2800);
 }
 
 async function api<T = any>(path: string, opts?: RequestInit): Promise<T> {
@@ -258,21 +293,11 @@ async function api<T = any>(path: string, opts?: RequestInit): Promise<T> {
 async function readFilesAsAttachments(files: FileList | File[]) {
   const arr = Array.from(files);
   for (const f of arr) {
-    if (state.pendingAttachments.length >= 3) {
-      showToast('单次最多附加 3 个文件');
-      break;
-    }
-    if (f.size > 10 * 1024 * 1024) {
-      showToast(`文件 ${f.name} 超过 10MB 上限`);
-      continue;
-    }
+    if (state.pendingAttachments.length >= 3) { showToast('单次最多附加 3 个文件'); break; }
+    if (f.size > 10 * 1024 * 1024) { showToast(`文件 ${f.name} 超过 10MB 上限`); continue; }
     const b64 = await new Promise<string>((resolve, reject) => {
       const r = new FileReader();
-      r.onload = () => {
-        const s = String(r.result || '');
-        const idx = s.indexOf(',');
-        resolve(idx >= 0 ? s.slice(idx + 1) : s);
-      };
+      r.onload = () => { const s = String(r.result || ''); const idx = s.indexOf(','); resolve(idx >= 0 ? s.slice(idx + 1) : s); };
       r.onerror = () => reject(new Error('读取文件失败'));
       r.readAsDataURL(f);
     });
@@ -287,11 +312,7 @@ async function readFilesAsAttachments(files: FileList | File[]) {
 }
 
 async function bootstrap() {
-  try {
-    state.me = await api<MeInfo>('/api/me');
-  } catch {
-    state.me = { authenticated: false };
-  }
+  try { state.me = await api<MeInfo>('/api/me'); } catch { state.me = { authenticated: false }; }
   if (state.me?.siteTitle) document.title = state.me.siteTitle;
   if (state.me?.authenticated) await refreshAllData();
   render();
@@ -301,10 +322,8 @@ async function refreshAllData() {
   const ch = await api<{ providers: ProviderInfo[]; accounts: PublicAccount[] }>('/api/chat/channels');
   state.providers = ch.providers || [];
   state.accounts = ch.accounts || [];
-
   const g = await api<{ groups: WebGroup[] }>('/api/groups');
   state.groups = g.groups || [];
-
   const n = await api<{ notes: WebNote[] }>('/api/notes');
   state.notes = n.notes || [];
 
@@ -332,9 +351,15 @@ async function loadChatHistory(key: string) {
   try {
     const res = await api<{ messages: ChatMessage[] }>(`/api/chat/history/${encodeURIComponent(key)}`);
     state.chatMessages = res.messages || [];
-  } catch {
-    state.chatMessages = [];
-  }
+  } catch { state.chatMessages = []; }
+}
+
+function toggleGlassTheme() {
+  state.theme = state.theme === 'aurora' ? 'tahoe' : 'aurora';
+  localStorage.setItem('diehao_theme', state.theme);
+  document.documentElement.setAttribute('data-theme', state.theme);
+  render();
+  showToast(state.theme === 'aurora' ? '已切换：极光液态玻璃' : '已切换：Tahoe 日间玻璃');
 }
 
 // ==================== SSE STREAMING ====================
@@ -383,14 +408,13 @@ async function sendDirectChat(prompt: string, clearContext = false) {
 
   try {
     const res = await fetch('/api/chat/send', {
-      method: 'POST',
-      credentials: 'include',
+      method: 'POST', credentials: 'include',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
     });
     if (!res.ok || !res.body) {
       const err = await res.json().catch(() => ({ error: `HTTP ${res.status}` }));
-      aiPlaceholder.content = `❌ ${err.error || '发送失败'}`;
+      aiPlaceholder.content = `请求失败：${err.error || '发送失败'}`;
       return;
     }
     const reader = res.body.getReader();
@@ -406,29 +430,24 @@ async function sendDirectChat(prompt: string, clearContext = false) {
       buf = lines.pop() || '';
       for (const rawLine of lines) {
         const line = rawLine.trimEnd();
-        if (line.startsWith('event:')) {
-          curEvent = line.slice(6).trim();
-        } else if (line.startsWith('data:')) {
+        if (line.startsWith('event:')) curEvent = line.slice(6).trim();
+        else if (line.startsWith('data:')) {
           const dataStr = line.slice(5).trim();
           if (!dataStr) continue;
           try {
             const payload = JSON.parse(dataStr);
-            if (curEvent === 'meta') {
-              aiPlaceholder.senderName = `${payload.alias} (${payload.providerName})`;
-            } else if (curEvent === 'delta') {
-              aiPlaceholder.content = payload.text || '';
-              updateLastBubble(aiPlaceholder.content);
-            } else if (curEvent === 'note_saved') {
-              showToast(`📒 AI 已自动追加笔记：${(payload.titles || []).join('、')}`);
+            if (curEvent === 'meta') aiPlaceholder.senderName = `${payload.alias} · ${payload.providerName}`;
+            else if (curEvent === 'delta') { aiPlaceholder.content = payload.text || ''; updateLastBubble(aiPlaceholder.content); }
+            else if (curEvent === 'note_saved') {
+              showToast(`AI 已自动追加笔记：${(payload.titles || []).join('、')}`);
               api<{ notes: WebNote[] }>('/api/notes').then(r => { state.notes = r.notes || []; }).catch(() => {});
             } else if (curEvent === 'done') {
               aiPlaceholder.content = payload.content || aiPlaceholder.content;
               aiPlaceholder.media = payload.media || [];
               triggerReplyNotification(aiPlaceholder.senderName || 'AI 回复', aiPlaceholder.content);
-              render();
-              scrollChatBottom();
+              render(); scrollChatBottom();
             } else if (curEvent === 'error') {
-              aiPlaceholder.content = `❌ ${payload.error || '请求异常'}`;
+              aiPlaceholder.content = `请求异常：${payload.error || '未知错误'}`;
               render();
             }
           } catch {}
@@ -436,7 +455,7 @@ async function sendDirectChat(prompt: string, clearContext = false) {
       }
     }
   } catch (e: any) {
-    aiPlaceholder.content = `❌ 网络错误: ${e?.message || e}`;
+    aiPlaceholder.content = `网络错误：${e?.message || e}`;
   } finally {
     state.streaming = false;
     render();
@@ -472,8 +491,7 @@ async function sendGroupChat(prompt: string) {
 
   try {
     const res = await fetch(`/api/groups/${encodeURIComponent(g.id)}/send`, {
-      method: 'POST',
-      credentials: 'include',
+      method: 'POST', credentials: 'include',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ prompt: finalPrompt, mode: g.mode, attachments: atts }),
     });
@@ -495,9 +513,8 @@ async function sendGroupChat(prompt: string) {
       buf = lines.pop() || '';
       for (const rawLine of lines) {
         const line = rawLine.trimEnd();
-        if (line.startsWith('event:')) {
-          curEvent = line.slice(6).trim();
-        } else if (line.startsWith('data:')) {
+        if (line.startsWith('event:')) curEvent = line.slice(6).trim();
+        else if (line.startsWith('data:')) {
           const dataStr = line.slice(5).trim();
           if (!dataStr) continue;
           try {
@@ -505,17 +522,13 @@ async function sendGroupChat(prompt: string) {
             if (curEvent === 'member_start') {
               const m: ChatMessage = {
                 id: 'tmp-gm-' + p.accountUuid + '-' + Date.now(),
-                role: 'assistant',
-                content: '思考中…',
-                senderName: p.alias,
-                providerId: p.providerId,
-                accountUuid: p.accountUuid,
+                role: 'assistant', content: '思考中…',
+                senderName: p.alias, providerId: p.providerId, accountUuid: p.accountUuid,
                 createdAtMs: Date.now(),
               };
               liveMap.set(p.accountUuid, m);
               g.messages.push(m);
-              render();
-              scrollChatBottom();
+              render(); scrollChatBottom();
             } else if (curEvent === 'member_delta') {
               const m = liveMap.get(p.accountUuid);
               if (m) {
@@ -526,15 +539,11 @@ async function sendGroupChat(prompt: string) {
               }
             } else if (curEvent === 'member_done') {
               const m = liveMap.get(p.accountUuid);
-              if (m) {
-                m.content = p.content || m.content;
-                m.media = p.media || [];
-              }
-              render();
-              scrollChatBottom();
+              if (m) { m.content = p.content || m.content; m.media = p.media || []; }
+              render(); scrollChatBottom();
             } else if (curEvent === 'member_error') {
               const m = liveMap.get(p.accountUuid);
-              if (m) m.content = `❌ ${p.error}`;
+              if (m) m.content = `异常：${p.error}`;
               render();
             } else if (curEvent === 'group_done') {
               triggerReplyNotification(g.name, '多 AI 群聊本轮协作已完成');
@@ -554,10 +563,7 @@ function updateLastBubble(content: string) {
   const last = state.chatMessages[state.chatMessages.length - 1];
   if (!last) return;
   const el = document.getElementById('bubble_' + last.id);
-  if (el) {
-    el.innerHTML = renderMarkdown(content);
-    scrollChatBottom();
-  }
+  if (el) { el.innerHTML = renderMarkdown(content); scrollChatBottom(); }
 }
 
 function scrollChatBottom() {
@@ -570,7 +576,7 @@ function scrollChatBottom() {
 function render() {
   const app = document.getElementById('app')!;
   if (!state.me?.authenticated) {
-    app.innerHTML = renderLogin();
+    app.innerHTML = `<div class="ambient-bg"></div>${renderLogin()}`;
     bindLoginEvents();
     return;
   }
@@ -583,18 +589,22 @@ function render() {
     !wideView && state.listCollapsed ? 'list-collapsed' : '',
     state.mobileShowList ? 'mobile-show-list' : '',
   ].filter(Boolean).join(' ');
+  const themeIcon = state.theme === 'aurora' ? IC.sun : IC.moon;
 
   app.innerHTML = `
-    <div class="${wbCls}">
-      ${renderNavRail(isAdmin)}
-      ${wideView ? '' : renderListPanel(isAdmin)}
-      <main class="main-panel">
-        ${state.tab === 'chat' ? renderChatMain() : ''}
-        ${state.tab === 'groups' ? renderGroupMain() : ''}
-        ${state.tab === 'notes' ? renderNotesMain() : ''}
-        ${state.tab === 'accounts' && isAdmin ? renderAdminAccountsMain() : ''}
-        ${state.tab === 'settings' && isAdmin ? renderAdminSettingsMain() : ''}
-      </main>
+    <div class="ambient-bg"></div>
+    <div class="app-frame">
+      <div class="${wbCls}">
+        ${renderNavRail(isAdmin, themeIcon)}
+        ${wideView ? '' : renderListPanel(isAdmin)}
+        <main class="main-panel">
+          ${state.tab === 'chat' ? renderChatMain(themeIcon) : ''}
+          ${state.tab === 'groups' ? renderGroupMain(themeIcon) : ''}
+          ${state.tab === 'notes' ? renderNotesMain(themeIcon) : ''}
+          ${state.tab === 'accounts' && isAdmin ? renderAdminAccountsMain(themeIcon) : ''}
+          ${state.tab === 'settings' && isAdmin ? renderAdminSettingsMain(themeIcon) : ''}
+        </main>
+      </div>
     </div>
     ${state.modal ? renderModal() : ''}
   `;
@@ -614,14 +624,8 @@ function renderLogin(): string {
           </div>
         </div>
         <form id="loginForm" class="form-grid">
-          <div class="field">
-            <label>用户名</label>
-            <input id="loginUser" placeholder="请输入用户名" autocomplete="username" required />
-          </div>
-          <div class="field">
-            <label>密码</label>
-            <input id="loginPass" type="password" placeholder="请输入密码" autocomplete="current-password" required />
-          </div>
+          <div class="field"><label>用户名</label><input id="loginUser" placeholder="请输入用户名" autocomplete="username" required /></div>
+          <div class="field"><label>密码</label><input id="loginPass" type="password" placeholder="请输入密码" autocomplete="current-password" required /></div>
           <button class="btn primary" type="submit" style="width:100%;margin-top:6px;padding:10px">登录工作台</button>
         </form>
       </div>
@@ -629,42 +633,22 @@ function renderLogin(): string {
   `;
 }
 
-function renderNavRail(isAdmin: boolean): string {
+function renderNavRail(isAdmin: boolean, themeIcon: string): string {
   return `
     <aside class="nav-rail">
-      <div class="rail-brand" title="叠号 Web v0.2">叠</div>
-      <button class="rail-btn ${state.tab === 'chat' ? 'active' : ''}" data-tab="chat" title="AI 单聊">
-        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
-      </button>
-      <button class="rail-btn ${state.tab === 'groups' ? 'active' : ''}" data-tab="groups" title="多 AI 群聊">
-        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
-      </button>
-      <button class="rail-btn ${state.tab === 'notes' ? 'active' : ''}" data-tab="notes" title="全局笔记本">
-        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
-      </button>
+      <div class="rail-brand" title="叠号 Web v0.3">叠</div>
+      <button class="rail-btn ${state.tab === 'chat' ? 'active' : ''}" data-tab="chat">${IC.chat}<span>单聊</span></button>
+      <button class="rail-btn ${state.tab === 'groups' ? 'active' : ''}" data-tab="groups">${IC.group}<span>群聊</span></button>
+      <button class="rail-btn ${state.tab === 'notes' ? 'active' : ''}" data-tab="notes">${IC.note}<span>笔记</span></button>
       ${isAdmin ? `
-        <button class="rail-btn ${state.tab === 'accounts' ? 'active' : ''}" data-tab="accounts" title="账号管理（仅管理员）">
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
-        </button>
-        <button class="rail-btn ${state.tab === 'settings' ? 'active' : ''}" data-tab="settings" title="系统、机器人与授权设置（仅管理员）">
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
-        </button>
+        <button class="rail-btn ${state.tab === 'accounts' ? 'active' : ''}" data-tab="accounts">${IC.pool}<span>账号池</span></button>
+        <button class="rail-btn ${state.tab === 'settings' ? 'active' : ''}" data-tab="settings">${IC.settings}<span>设置</span></button>
       ` : ''}
       <div class="rail-spacer"></div>
-      <span class="role-pill ${isAdmin ? 'admin' : 'user'}" title="${esc(state.me?.username || '')}">${isAdmin ? '管理员' : '授权'}</span>
-      <button class="rail-btn" id="openNotifyBtn" title="消息提醒与提示音">
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
-      </button>
-      <button class="rail-btn" id="toggleThemeBtn" title="切换深浅主题">
-        ${state.theme === 'dark'
-          ? '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><circle cx="12" cy="12" r="5"/><path d="M12 1v2M12 21v2M4.22 4.22l1.42 1.42M18.36 18.36l1.42 1.42M1 12h2M21 12h2M4.22 19.78l1.42-1.42M18.36 5.64l1.42-1.42"/></svg>'
-          : '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>'}
-      </button>
-      ${state.me?.authMode === 'standalone' ? `
-        <button class="rail-btn" id="logoutBtn" title="退出登录">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
-        </button>
-      ` : ''}
+      <span class="role-pill ${isAdmin ? 'admin' : 'user'}" title="${esc(state.me?.username || '')}">${isAdmin ? '管理员' : '授权人'}</span>
+      <button class="rail-btn desktop-only" id="openNotifyBtn" title="消息提醒与提示音">${IC.bell}<span>提醒</span></button>
+      <button class="rail-btn desktop-only" id="toggleThemeBtn" title="切换极光 / Tahoe 液态玻璃">${themeIcon}<span>主题</span></button>
+      ${state.me?.authMode === 'standalone' ? `<button class="rail-btn desktop-only" id="logoutBtn" title="退出登录">${IC.logout}<span>退出</span></button>` : ''}
     </aside>
   `;
 }
@@ -673,10 +657,7 @@ function renderListPanel(isAdmin: boolean): string {
   if (state.tab === 'chat') {
     const q = state.search.trim().toLowerCase();
     const groupsHtml = state.providers.map(p => {
-      const list = state.accounts.filter(a =>
-        a.providerId === p.id &&
-        (!q || a.alias.toLowerCase().includes(q) || p.name.toLowerCase().includes(q))
-      );
+      const list = state.accounts.filter(a => a.providerId === p.id && (!q || a.alias.toLowerCase().includes(q) || p.name.toLowerCase().includes(q)));
       if (list.length === 0) return '';
       const autoKey = `auto:${p.id}`;
       return `
@@ -684,8 +665,8 @@ function renderListPanel(isAdmin: boolean): string {
         ${list.length > 1 ? `
           <div class="list-item ${state.activeChatKey === autoKey ? 'active' : ''}" data-chat-key="${esc(autoKey)}">
             <div class="item-top">
-              <div class="item-name-wrap"><span class="status-dot online"></span><span class="item-name">⚡ 智能选号（最高额度）</span></div>
-              <span class="item-badge">自动</span>
+              <div class="item-name-wrap"><span class="status-dot online"></span><span class="item-name">智能选号（最高额度）</span></div>
+              <span class="item-badge">${IC.bolt}自动</span>
             </div>
           </div>
         ` : ''}
@@ -715,12 +696,12 @@ function renderListPanel(isAdmin: boolean): string {
         <div class="list-header">
           <div class="list-header-row">
             <span class="list-title">AI 渠道与账号</span>
-            ${isAdmin ? '<button class="btn sm primary" id="quickAddAccountBtn">+ 加号</button>' : ''}
+            ${isAdmin ? `<button class="btn sm primary" id="quickAddAccountBtn">${IC.plus}加号</button>` : ''}
           </div>
-          <input class="search-input" id="listSearchInput" value="${esc(state.search)}" placeholder="搜索渠道或账号…" />
+          <div class="search-wrap">${IC.search}<input class="search-input" id="listSearchInput" value="${esc(state.search)}" placeholder="搜索渠道或账号…" /></div>
         </div>
         <div class="list-body">
-          ${groupsHtml || `<div class="empty-state" style="padding:20px 10px"><p>${isAdmin ? '暂无启用账号，点击右上角「+ 加号」或导入 .maam 备份。' : '暂无可用通道，请联系管理员在后台启用账号。'}</p></div>`}
+          ${groupsHtml || `<div class="empty-state" style="padding:20px 10px"><p>${isAdmin ? '暂无启用账号，点击右上角「加号」或导入 .maam 备份。' : '暂无可用通道，请联系管理员在后台启用账号。'}</p></div>`}
         </div>
       </aside>
     `;
@@ -732,7 +713,7 @@ function renderListPanel(isAdmin: boolean): string {
         <div class="list-header">
           <div class="list-header-row">
             <span class="list-title">多 AI 协同群聊</span>
-            ${isAdmin || state.me?.allowUserGroups ? '<button class="btn sm primary" id="newGroupBtn">+ 建群</button>' : ''}
+            ${isAdmin || state.me?.allowUserGroups ? `<button class="btn sm primary" id="newGroupBtn">${IC.plus}建群</button>` : ''}
           </div>
         </div>
         <div class="list-body">
@@ -741,7 +722,7 @@ function renderListPanel(isAdmin: boolean): string {
               <div class="item-top"><span class="item-name">${esc(g.name)}</span><span class="item-badge">${esc(modeLabel(g.mode))}</span></div>
               <div class="quota-text">${g.members.length} 个 AI 成员 · ${g.messages.length} 条消息</div>
             </div>
-          `).join('') || '<div class="empty-state"><p>点击「+ 建群」发起多 AI 协作或指挥官派活。</p></div>'}
+          `).join('') || '<div class="empty-state"><p>点击「建群」发起多 AI 协作或指挥官派活。</p></div>'}
         </div>
       </aside>
     `;
@@ -752,16 +733,16 @@ function renderListPanel(isAdmin: boolean): string {
       <div class="list-header">
         <div class="list-header-row">
           <span class="list-title">Markdown 笔记本</span>
-          <button class="btn sm primary" id="newNoteBtn">+ 新建</button>
+          <button class="btn sm primary" id="newNoteBtn">${IC.plus}新建</button>
         </div>
       </div>
       <div class="list-body">
         ${state.notes.map(n => `
           <div class="list-item ${state.activeNoteId === n.id ? 'active' : ''}" data-note-id="${esc(n.id)}">
-            <div class="item-top"><span class="item-name">${n.pinned ? '📌 ' : ''}${esc(n.title)}</span></div>
+            <div class="item-top"><span class="item-name">${esc(n.title)}</span></div>
             <div class="quota-text">${esc((n.content || '').slice(0, 36) || '空笔记')}</div>
           </div>
-        `).join('') || '<div class="empty-state"><p>点击「+ 新建」或在聊天中一键收藏 AI 回复。</p></div>'}
+        `).join('') || '<div class="empty-state"><p>点击「新建」或在聊天中一键收藏 AI 回复。</p></div>'}
       </div>
     </aside>
   `;
@@ -770,7 +751,7 @@ function renderListPanel(isAdmin: boolean): string {
 function modeLabel(m: string): string {
   if (m === 'review') return '评审流';
   if (m === 'a2a') return 'A2A 接力';
-  if (m === 'commander') return '🎖️ 指挥官派活';
+  if (m === 'commander') return '指挥官派活';
   return '并行讨论';
 }
 
@@ -780,13 +761,9 @@ function renderMediaList(media?: ChatMessage['media']): string {
     <div class="msg-media">
       ${media.map(md => {
         const isPdf = md.kind === 'pdf' || (md.mimeType || '').includes('pdf') || (md.name || '').toLowerCase().endsWith('.pdf') || md.url.toLowerCase().endsWith('.pdf');
-        if (md.kind === 'image') {
-          return `<img src="${esc(md.url)}" alt="${esc(md.name || 'image')}" />`;
-        }
-        if (isPdf) {
-          return `<button class="pdf-card" data-preview-pdf="${esc(md.url)}" data-preview-title="${esc(md.name || 'PDF 预览')}">📄 ${esc(md.name || 'PDF 文档')} · 在线预览</button>`;
-        }
-        return `<a class="chip" href="${esc(md.url)}" download="${esc(md.name || 'file')}" target="_blank">📎 ${esc(md.name || '下载附件')}</a>`;
+        if (md.kind === 'image') return `<img src="${esc(md.url)}" alt="${esc(md.name || 'image')}" />`;
+        if (isPdf) return `<button class="pdf-card" data-preview-pdf="${esc(md.url)}" data-preview-title="${esc(md.name || 'PDF 预览')}">${IC.file}<span>${esc(md.name || 'PDF 文档')}</span><span class="item-badge">在线预览</span></button>`;
+        return `<a class="chip" href="${esc(md.url)}" download="${esc(md.name || 'file')}" target="_blank">${IC.clip}${esc(md.name || '下载附件')}</a>`;
       }).join('')}
     </div>
   `;
@@ -798,33 +775,39 @@ function renderPendingAttachmentsBar(): string {
     <div class="att-bar">
       ${state.pendingAttachments.map((a, i) => `
         <span class="att-pill">
-          ${a.mimeType.startsWith('image/') ? '🖼️' : a.mimeType.includes('pdf') ? '📄' : '📎'} ${esc(a.name)} (${Math.max(1, Math.round(a.size / 1024))}KB)
-          <button type="button" data-rm-att="${i}">✕</button>
+          ${IC.file} ${esc(a.name)} (${Math.max(1, Math.round(a.size / 1024))}KB)
+          <button type="button" data-rm-att="${i}">×</button>
         </span>
       `).join('')}
     </div>
   `;
 }
 
-function renderChatMain(): string {
+function renderChatMain(themeIcon: string): string {
   const key = state.activeChatKey;
   const isAuto = key.startsWith('auto:');
   const acct = isAuto ? null : state.accounts.find(a => a.uuid === key);
   const prov = isAuto ? state.providers.find(p => p.id === key.slice(5)) : null;
-  const title = isAuto ? `⚡ ${prov?.name || key.slice(5)} · 智能切号` : (acct ? acct.alias : '请选择对话渠道');
+  const title = isAuto ? `${prov?.name || key.slice(5)} · 智能切号` : (acct ? acct.alias : '请选择对话渠道');
   const sub = isAuto ? '自动选择同平台剩余额度最高账号' : (acct ? `${acct.providerName}${acct.quotaText ? ' · ' + acct.quotaText : ''}` : '');
+  const dotCls = isAuto ? 'online' : (acct ? acct.onlineStatus : '');
 
   return `
     <header class="main-header">
       <div class="main-header-left">
-        <button class="btn sm" id="toggleListBtn" title="折叠/展开列表">☰</button>
-        <div>
-          <div class="main-header-title">${esc(title)}</div>
+        <button class="btn sm icon-only" id="toggleListBtn" title="折叠/展开列表">${IC.menu}</button>
+        <div class="main-title-wrap">
+          <div class="main-header-title">
+            ${dotCls ? `<span class="status-dot ${esc(dotCls)}"></span>` : ''}
+            <span class="main-header-title-text">${esc(title)}</span>
+          </div>
           ${sub ? `<div class="main-header-sub">${esc(sub)}</div>` : ''}
         </div>
       </div>
       <div class="main-header-actions">
-        ${key ? '<button class="btn sm" id="clearChatBtn">清空会话</button>' : ''}
+        <button class="btn sm mobile-only" id="openNotifyHeadBtn" title="提醒与提示音">${IC.bell}</button>
+        <button class="btn sm mobile-only" id="toggleThemeHeadBtn" title="切换玻璃主题">${themeIcon}</button>
+        ${key ? `<button class="btn sm" id="clearChatBtn" title="清空会话">${IC.trash}<span class="btn-text-m">清空</span></button>` : ''}
       </div>
     </header>
     <div class="chat-messages" id="chatScrollBox">
@@ -838,61 +821,67 @@ function renderChatMain(): string {
           <div class="msg-meta"><span>${esc(m.senderName || (m.role === 'user' ? '我' : 'AI'))}</span></div>
           <div class="msg-bubble" id="bubble_${esc(m.id)}">${renderMarkdown(m.content)}</div>
           ${renderMediaList(m.media)}
-          ${m.role === 'assistant' ? `<div class="msg-actions"><button class="btn sm" data-save-msg-note="${idx}">💾 收藏到笔记</button></div>` : ''}
+          ${m.role === 'assistant' ? `<div class="msg-actions"><button class="btn sm" data-save-msg-note="${idx}">${IC.bookmark}收藏到笔记</button></div>` : ''}
         </div>
       `).join('')}
     </div>
     <div class="composer-wrap" id="composerDropZone">
       ${renderPendingAttachmentsBar()}
       <div class="composer-chips">
-        <label class="chip" style="cursor:pointer">📎 上传图片/PDF/文件<input type="file" id="chatFileInput" multiple accept="image/*,.pdf,.txt,.md,.json,.csv,.py,.js,.ts" style="display:none" /></label>
-        <button class="chip" id="openNotePickerBtn">📒 引用笔记</button>
+        <label class="chip" style="cursor:pointer">${IC.clip}上传附件<input type="file" id="chatFileInput" multiple accept="image/*,.pdf,.txt,.md,.json,.csv,.py,.js,.ts" style="display:none" /></label>
+        <button class="chip" id="openNotePickerBtn">${IC.note}引用笔记</button>
       </div>
       <div class="composer-box">
-        <textarea class="composer-input" id="chatInput" placeholder="输入消息（支持直接粘贴截图或拖入 PDF/文件），Enter 发送…" ${!key || state.streaming ? 'disabled' : ''}></textarea>
-        <button class="btn primary" id="sendChatBtn" style="height:44px;padding:0 18px" ${!key || state.streaming ? 'disabled' : ''}>${state.streaming ? '回复中…' : '发送'}</button>
+        <textarea class="composer-input" id="chatInput" rows="1" placeholder="输入消息（支持直接粘贴截图或拖入 PDF/文件），Enter 发送…" ${!key || state.streaming ? 'disabled' : ''}></textarea>
+        <button class="btn primary" id="sendChatBtn" ${!key || state.streaming ? 'disabled' : ''}>${IC.send}<span class="btn-text-m">${state.streaming ? '回复中' : '发送'}</span></button>
       </div>
     </div>
   `;
 }
 
-function renderGroupMain(): string {
+function renderGroupMain(themeIcon: string): string {
   const g = state.groups.find(x => x.id === state.activeGroupId);
   if (!g) {
     return `
-      <header class="main-header"><div class="main-header-title">多 AI 协同群聊</div></header>
+      <header class="main-header">
+        <div class="main-header-left">
+          <button class="btn sm icon-only" id="toggleListBtn">${IC.menu}</button>
+          <div class="main-title-wrap"><div class="main-header-title"><span class="main-header-title-text">多 AI 协同群聊</span></div></div>
+        </div>
+        <div class="main-header-actions"><button class="btn sm mobile-only" id="toggleThemeHeadBtn">${themeIcon}</button></div>
+      </header>
       <div class="empty-state"><h3>选择一个群聊或新建群聊</h3><p>支持将 Muse / Hark / Cue / 小豆 / ChatGPT Dot / OpenAI API 混编，支持并行讨论、评审流、A2A 接力与指挥官派活。</p></div>
     `;
   }
   const memberChips = g.members.map(m => {
     const a = state.accounts.find(x => x.uuid === m.accountUuid);
     const isCmd = g.commanderUuid === m.accountUuid;
-    return a ? `<button class="chip" data-insert-mention="@${esc(a.alias)} ">${isCmd ? '🎖️ ' : ''}@${esc(a.alias)}</button>` : '';
+    return a ? `<button class="chip" data-insert-mention="@${esc(a.alias)} ">${isCmd ? IC.shield : ''}@${esc(a.alias)}</button>` : '';
   }).join('');
 
   return `
     <header class="main-header">
       <div class="main-header-left">
-        <button class="btn sm" id="toggleListBtn">☰</button>
-        <div>
-          <div class="main-header-title">${esc(g.name)}</div>
-          <div class="main-header-sub">${g.members.length} 个成员 · 模式：${esc(modeLabel(g.mode))}</div>
+        <button class="btn sm icon-only" id="toggleListBtn">${IC.menu}</button>
+        <div class="main-title-wrap">
+          <div class="main-header-title"><span class="main-header-title-text">${esc(g.name)}</span></div>
+          <div class="main-header-sub">${g.members.length} 个成员 · ${esc(modeLabel(g.mode))}</div>
         </div>
       </div>
       <div class="main-header-actions">
-        <select id="groupModeSelect" class="btn sm" style="background:var(--bg-input)">
-          <option value="parallel" ${g.mode === 'parallel' ? 'selected' : ''}>并行讨论</option>
-          <option value="review" ${g.mode === 'review' ? 'selected' : ''}>评审流</option>
-          <option value="a2a" ${g.mode === 'a2a' ? 'selected' : ''}>A2A 接力</option>
-          <option value="commander" ${g.mode === 'commander' ? 'selected' : ''}>🎖️ 指挥官派活</option>
+        <select id="groupModeSelect" class="btn sm keep-text" style="background:var(--glass-input)">
+          <option value="parallel" ${g.mode === 'parallel' ? 'selected' : ''}>并行</option>
+          <option value="review" ${g.mode === 'review' ? 'selected' : ''}>评审</option>
+          <option value="a2a" ${g.mode === 'a2a' ? 'selected' : ''}>接力</option>
+          <option value="commander" ${g.mode === 'commander' ? 'selected' : ''}>指挥官</option>
         </select>
-        <button class="btn sm" id="editGroupBtn">成员与人设</button>
-        <button class="btn sm danger" id="deleteGroupBtn">删除</button>
+        <button class="btn sm" id="editGroupBtn" title="成员与人设">${IC.sliders}<span class="btn-text-m">人设</span></button>
+        <button class="btn sm danger icon-only" id="deleteGroupBtn" title="删除群聊">${IC.trash}</button>
       </div>
     </header>
     <div class="chat-messages" id="chatScrollBox">
       ${g.messages.length === 0 ? `
-        <div class="empty-state"><h3>${esc(g.name)}</h3><p>选择「指挥官派活」可由指定指挥官自动拆解任务、并行派发成员执行并汇总交付结论。</p></div>
+        <div class="empty-state"><h3>${esc(g.name)}</h3><p>选择「指挥官」模式可由指定指挥官自动拆解任务、并行派发成员执行并汇总结论。</p></div>
       ` : g.messages.map((m, idx) => `
         <div class="msg-row ${m.role}">
           <div class="msg-meta">
@@ -901,44 +890,51 @@ function renderGroupMain(): string {
           </div>
           <div class="msg-bubble" id="bubble_${esc(m.id)}">${renderMarkdown(m.content)}</div>
           ${renderMediaList(m.media)}
-          ${m.role === 'assistant' ? `<div class="msg-actions"><button class="btn sm" data-save-gmsg-note="${idx}">💾 收藏到笔记</button></div>` : ''}
+          ${m.role === 'assistant' ? `<div class="msg-actions"><button class="btn sm" data-save-gmsg-note="${idx}">${IC.bookmark}收藏到笔记</button></div>` : ''}
         </div>
       `).join('')}
     </div>
     <div class="composer-wrap" id="composerDropZone">
       ${renderPendingAttachmentsBar()}
       <div class="composer-chips">
-        <label class="chip" style="cursor:pointer">📎 附件<input type="file" id="chatFileInput" multiple accept="image/*,.pdf,.txt,.md,.json,.csv" style="display:none" /></label>
-        <button class="chip" id="openNotePickerBtn">📒 引用笔记</button>
+        <label class="chip" style="cursor:pointer">${IC.clip}附件<input type="file" id="chatFileInput" multiple accept="image/*,.pdf,.txt,.md,.json,.csv" style="display:none" /></label>
+        <button class="chip" id="openNotePickerBtn">${IC.note}引用笔记</button>
         <button class="chip" data-insert-mention="@全体 ">@全体</button>
         ${memberChips}
       </div>
       <div class="composer-box">
-        <textarea class="composer-input" id="groupInput" placeholder="向群聊发送协作指令…" ${state.streaming ? 'disabled' : ''}></textarea>
-        <button class="btn primary" id="sendGroupBtn" style="height:44px;padding:0 18px" ${state.streaming ? 'disabled' : ''}>${state.streaming ? '协作中…' : '发送'}</button>
+        <textarea class="composer-input" id="groupInput" rows="1" placeholder="向群聊发送协作指令…" ${state.streaming ? 'disabled' : ''}></textarea>
+        <button class="btn primary" id="sendGroupBtn" ${state.streaming ? 'disabled' : ''}>${IC.send}<span class="btn-text-m">${state.streaming ? '协作中' : '发送'}</span></button>
       </div>
     </div>
   `;
 }
 
-function renderNotesMain(): string {
+function renderNotesMain(themeIcon: string): string {
   const n = state.notes.find(x => x.id === state.activeNoteId);
   if (!n) {
     return `
-      <header class="main-header"><div class="main-header-title">全局笔记本</div></header>
-      <div class="empty-state"><h3>暂无选中笔记</h3><p>点击「+ 新建」创建笔记，或在单聊/群聊中一键收藏 AI 回复。</p></div>
+      <header class="main-header">
+        <div class="main-header-left">
+          <button class="btn sm icon-only" id="toggleListBtn">${IC.menu}</button>
+          <div class="main-title-wrap"><div class="main-header-title"><span class="main-header-title-text">全局笔记本</span></div></div>
+        </div>
+        <div class="main-header-actions"><button class="btn sm mobile-only" id="toggleThemeHeadBtn">${themeIcon}</button></div>
+      </header>
+      <div class="empty-state"><h3>暂无选中笔记</h3><p>点击「新建」创建笔记，或在单聊/群聊中一键收藏 AI 回复。</p></div>
     `;
   }
   return `
     <header class="main-header">
       <div class="main-header-left">
-        <button class="btn sm" id="toggleListBtn">☰</button>
-        <div class="main-header-title">编辑笔记</div>
+        <button class="btn sm icon-only" id="toggleListBtn">${IC.menu}</button>
+        <div class="main-title-wrap"><div class="main-header-title"><span class="main-header-title-text">编辑笔记</span></div></div>
       </div>
       <div class="main-header-actions">
-        <button class="btn sm" id="exportNoteBtn">导出 .md</button>
-        <button class="btn sm primary" id="saveNoteBtn">保存</button>
-        <button class="btn sm danger" id="deleteNoteBtn">删除</button>
+        <button class="btn sm mobile-only" id="toggleThemeHeadBtn">${themeIcon}</button>
+        <button class="btn sm" id="exportNoteBtn" title="导出 .md">${IC.file}<span class="btn-text-m">导出</span></button>
+        <button class="btn sm primary keep-text" id="saveNoteBtn">保存</button>
+        <button class="btn sm danger icon-only" id="deleteNoteBtn" title="删除笔记">${IC.trash}</button>
       </div>
     </header>
     <div class="note-editor-wrap">
@@ -948,24 +944,39 @@ function renderNotesMain(): string {
   `;
 }
 
-function renderAdminAccountsMain(): string {
+function renderAdminAccountsMain(themeIcon: string): string {
+  const total = state.adminAccounts.length;
+  const online = state.adminAccounts.filter(a => a.onlineStatus === 'online').length;
+  const enabledCnt = state.adminAccounts.filter(a => a.enabled).length;
+  const pcts = state.adminAccounts.map(a => a.quotaPercent).filter((v): v is number => typeof v === 'number');
+  const avgPct = pcts.length ? `${Math.round(pcts.reduce((s, x) => s + x, 0) / pcts.length)}%` : '-';
+
   return `
     <header class="main-header">
       <div class="main-header-left">
-        <div>
-          <div class="main-header-title">账号池管理（仅管理员可见）</div>
-          <div class="main-header-sub">支持 5 大原生协议 + OpenAI API · 支持小豆扫码/短信、Hark/Dot OAuth 与 .maam 备份一键导入</div>
+        <div class="main-title-wrap">
+          <div class="main-header-title"><span class="main-header-title-text">账号池管理</span></div>
+          <div class="main-header-sub">仅管理员可见 · 支持 5 大原生协议、OpenAI API 与 .maam 备份导入</div>
         </div>
       </div>
       <div class="main-header-actions">
-        <button class="btn sm" id="openMaamImportBtn">📦 导入 .maam</button>
-        <button class="btn sm" id="refreshAllBtn">🔄 全部刷额度</button>
-        <button class="btn sm primary" id="openAddAccountBtn">+ 新增账号</button>
+        <button class="btn sm mobile-only" id="toggleThemeHeadBtn" title="切换玻璃主题">${themeIcon}</button>
+        <button class="btn sm" id="openMaamImportBtn" title="导入 .maam 备份">${IC.upload}<span class="btn-text-m">导入 .maam</span></button>
+        <button class="btn sm" id="refreshAllBtn" title="全部刷额度">${IC.refresh}<span class="btn-text-m">刷额度</span></button>
+        <button class="btn sm primary" id="openAddAccountBtn" title="新增账号">${IC.plus}<span class="btn-text-m">新增账号</span></button>
       </div>
     </header>
     <div class="admin-scroll">
+      <div class="kpi-strip">
+        <div class="kpi-card"><div><div class="kpi-label">已接入账号</div><div class="kpi-val">${total}</div></div><div class="kpi-icon">${IC.layers}</div></div>
+        <div class="kpi-card"><div><div class="kpi-label">在线健康</div><div class="kpi-val" style="color:var(--green)">${online}/${total}</div></div><div class="kpi-icon">${IC.activity}</div></div>
+        <div class="kpi-card"><div><div class="kpi-label">平均剩余额度</div><div class="kpi-val" style="color:var(--accent)">${avgPct}</div></div><div class="kpi-icon">${IC.gauge}</div></div>
+        <div class="kpi-card"><div><div class="kpi-label">已启用通道</div><div class="kpi-val">${enabledCnt}</div></div><div class="kpi-icon">${IC.shield}</div></div>
+      </div>
+
       <div class="card-grid">
         ${state.adminAccounts.map(a => {
+          const vis = providerVisual(a.providerId);
           const pct = typeof a.quotaPercent === 'number' ? Math.max(0, Math.min(100, a.quotaPercent)) : null;
           const credBadge = a.providerId === 'openai_api'
             ? (a.hasApiKey ? '已配 Key' : '无 Key')
@@ -973,43 +984,49 @@ function renderAdminAccountsMain(): string {
           return `
             <div class="admin-card">
               <div class="admin-card-head">
-                <div>
-                  <div style="display:flex;align-items:center;gap:7px">
-                    <span class="status-dot ${esc(a.onlineStatus)}"></span>
-                    <strong>${esc(a.alias)}</strong>
-                    ${!a.enabled ? '<span class="item-badge" style="color:#f87171">已禁用</span>' : ''}
+                <div class="pool-id-group">
+                  <div class="prov-avatar" style="background:${vis.color}">${vis.abbr}</div>
+                  <div style="min-width:0">
+                    <div style="display:flex;align-items:center;gap:7px">
+                      <span class="status-dot ${esc(a.onlineStatus)}"></span>
+                      <strong style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(a.alias)}</strong>
+                      ${!a.enabled ? '<span class="item-badge" style="color:var(--red)">已禁用</span>' : ''}
+                    </div>
+                    <div class="main-header-sub" style="margin-top:2px">${esc(a.providerName)}${a.email ? ' · ' + esc(a.email) : ''}</div>
                   </div>
-                  <div class="main-header-sub" style="margin-top:2px">${esc(a.providerName)}${a.email ? ' · ' + esc(a.email) : ''}</div>
                 </div>
                 <span class="item-badge">${credBadge}</span>
               </div>
-              ${pct !== null || a.quotaText ? `
-                <div class="quota-row">
-                  <div class="quota-track"><div class="quota-fill ${pct !== null && pct < 20 ? 'low' : pct !== null && pct < 50 ? 'warn' : ''}" style="width:${pct ?? 100}%"></div></div>
-                  <span class="quota-text">${esc(a.quotaText || (pct !== null ? `${Math.round(pct)}%` : ''))}</span>
+
+              <div class="pool-mid">
+                <div class="pool-meta-line">
+                  <span>额度状态</span>
+                  <strong style="color:var(--text)">${esc(a.quotaText || (pct !== null ? `${Math.round(pct)}%` : '待刷新'))}</strong>
                 </div>
-              ` : ''}
-              <div class="admin-card-meta">
-                ${a.providerId === 'openai_api' ? `<div>接口：${esc(a.baseUrl || '-')} · 模型：${esc(a.model || '-')}</div>` : ''}
-                <div>代理：${esc(a.proxyUrl || '跟随全局默认代理')}</div>
-                ${a.lastError ? `<div style="color:#f87171">最近异常：${esc(a.lastError)}</div>` : ''}
+                ${pct !== null ? `<div class="quota-track" style="height:6px"><div class="quota-fill ${pct < 20 ? 'low' : pct < 50 ? 'warn' : ''}" style="width:${pct}%"></div></div>` : ''}
+                ${a.providerId === 'openai_api' ? `<div class="pool-meta-line"><span>模型</span><span>${esc(a.model || '-')}</span></div>` : ''}
+                <div class="pool-meta-line"><span>代理</span><span>${esc(a.proxyUrl || '全局默认代理')}</span></div>
+                ${a.lastError ? `<div style="font-size:11.5px;color:var(--red)">异常：${esc(a.lastError)}</div>` : ''}
               </div>
+
               <div class="admin-card-actions">
-                <button class="btn sm" data-refresh-acct="${esc(a.uuid)}">刷额度</button>
-                ${a.providerId === 'cue' ? `<button class="btn sm" data-sync-cue="${esc(a.uuid)}">同步 Agent</button>` : ''}
-                <button class="btn sm" data-edit-acct="${esc(a.uuid)}">编辑</button>
-                <button class="btn sm" data-toggle-acct="${esc(a.uuid)}">${a.enabled ? '禁用' : '启用'}</button>
-                <button class="btn sm danger" data-del-acct="${esc(a.uuid)}">删除</button>
+                <div class="pool-btns">
+                  <button class="btn sm" data-refresh-acct="${esc(a.uuid)}">${IC.refresh}刷额度</button>
+                  ${a.providerId === 'cue' ? `<button class="btn sm" data-sync-cue="${esc(a.uuid)}">同步 Agent</button>` : ''}
+                  <button class="btn sm" data-edit-acct="${esc(a.uuid)}">${IC.edit}编辑</button>
+                  <button class="btn sm" data-toggle-acct="${esc(a.uuid)}">${a.enabled ? '禁用' : '启用'}</button>
+                </div>
+                <button class="btn sm danger icon-only" data-del-acct="${esc(a.uuid)}" title="删除账号">${IC.trash}</button>
               </div>
             </div>
           `;
-        }).join('') || '<div class="empty-state"><h3>还没有任何账号</h3><p>点击「+ 新增账号」录入，或直接点「📦 导入 .maam」从桌面版叠号一键迁移全部账号。</p></div>'}
+        }).join('') || '<div class="empty-state"><h3>还没有任何账号</h3><p>点击「新增账号」录入，或点「导入 .maam」从桌面版叠号一键迁移全部账号。</p></div>'}
       </div>
     </div>
   `;
 }
 
-function renderAdminSettingsMain(): string {
+function renderAdminSettingsMain(themeIcon: string): string {
   const s: WebSettings = state.settings || {
     siteTitle: '叠号 Web',
     defaultProxyUrl: '',
@@ -1023,11 +1040,17 @@ function renderAdminSettingsMain(): string {
     botWhitelist: [],
   };
   return `
-    <header class="main-header"><div class="main-header-title">系统设置、外部机器人通道与用户授权（仅管理员）</div></header>
+    <header class="main-header">
+      <div class="main-header-left"><div class="main-title-wrap"><div class="main-header-title"><span class="main-header-title-text">系统与通道设置</span></div></div></div>
+      <div class="main-header-actions">
+        <button class="btn sm mobile-only" id="openNotifyHeadBtn" title="提示音">${IC.bell}</button>
+        <button class="btn sm mobile-only" id="toggleThemeHeadBtn" title="切换玻璃主题">${themeIcon}</button>
+      </div>
+    </header>
     <div class="admin-scroll">
       <div class="settings-box">
         <div class="section-card">
-          <h2>全局运行、代理与定时刷额度</h2>
+          <h2>${IC.sliders}全局运行、代理与定时刷额度</h2>
           <div class="form-grid">
             <div class="field"><label>站点标题</label><input id="setSiteTitle" value="${esc(s.siteTitle)}" /></div>
             <div class="field"><label>全局默认出站代理（如 http://127.0.0.1:10808）</label><input id="setDefaultProxy" value="${esc(s.defaultProxyUrl || '')}" placeholder="留空直连" /></div>
@@ -1041,28 +1064,16 @@ function renderAdminSettingsMain(): string {
                 <option value="120" ${s.quotaRefreshIntervalMins === 120 ? 'selected' : ''}>每 120 分钟</option>
               </select>
             </div>
-            <label style="display:flex;align-items:center;gap:8px;cursor:pointer">
-              <input type="checkbox" id="setAutoApprove" ${s.autoApproveSafeTools ? 'checked' : ''} />
-              <span>协议通道自动审批安全读写工具请求（仍拦截删除/付款/改密等高危操作）</span>
-            </label>
-            <label style="display:flex;align-items:center;gap:8px;cursor:pointer">
-              <input type="checkbox" id="setAllowUserGroups" ${s.allowUserGroups ? 'checked' : ''} />
-              <span>允许普通授权用户创建和管理自己的多 AI 群聊</span>
-            </label>
-            <label style="display:flex;align-items:center;gap:8px;cursor:pointer">
-              <input type="checkbox" id="setAllowAiNotes" ${s.allowAiNotes ? 'checked' : ''} />
-              <span>允许 AI 读写全局笔记本（自动识别 [NOTE_APPEND:标题]...[/NOTE_APPEND] 追加到笔记本）</span>
-            </label>
+            <label style="display:flex;align-items:center;gap:8px;cursor:pointer"><input type="checkbox" id="setAutoApprove" ${s.autoApproveSafeTools ? 'checked' : ''} /><span>协议通道自动审批安全读写工具请求（仍拦截删除/付款/改密等高危操作）</span></label>
+            <label style="display:flex;align-items:center;gap:8px;cursor:pointer"><input type="checkbox" id="setAllowUserGroups" ${s.allowUserGroups ? 'checked' : ''} /><span>允许普通授权用户创建和管理自己的多 AI 群聊</span></label>
+            <label style="display:flex;align-items:center;gap:8px;cursor:pointer"><input type="checkbox" id="setAllowAiNotes" ${s.allowAiNotes ? 'checked' : ''} /><span>允许 AI 读写全局笔记本（自动识别 [NOTE_APPEND:标题]...[/NOTE_APPEND] 追加到笔记本）</span></label>
           </div>
         </div>
 
         <div class="section-card">
-          <h2>外部消息通道（QQ 机器人 / 微信 iLink / Webhook 转发）</h2>
+          <h2>${IC.webhook}外部消息通道（QQ / 微信机器人 Webhook）</h2>
           <div class="form-grid">
-            <label style="display:flex;align-items:center;gap:8px;cursor:pointer">
-              <input type="checkbox" id="setBotEnabled" ${s.botWebhookEnabled ? 'checked' : ''} />
-              <span>启用外部机器人 HTTP Webhook 转发（POST /api/bot/webhook）</span>
-            </label>
+            <label style="display:flex;align-items:center;gap:8px;cursor:pointer"><input type="checkbox" id="setBotEnabled" ${s.botWebhookEnabled ? 'checked' : ''} /><span>启用外部机器人 HTTP Webhook 转发（POST /api/bot/webhook）</span></label>
             <div class="field"><label>Bot Secret（请求头 X-Bot-Secret 或 JSON 字段 secret）</label><input id="setBotSecret" value="${esc(s.botWebhookSecret || '')}" placeholder="建议设置随机长密钥" /></div>
             <div class="field">
               <label>默认转发渠道（自动按最高剩余额度选号）</label>
@@ -1075,15 +1086,15 @@ function renderAdminSettingsMain(): string {
                 <option value="openai_api" ${s.botDefaultProvider === 'openai_api' ? 'selected' : ''}>OpenAI 兼容 API</option>
               </select>
             </div>
-            <div class="field"><label>发送者白名单（逗号分隔 QQ 号/微信 ID，留空不限制）</label><input id="setBotWhitelist" value="${esc((s.botWhitelist || []).join(', '))}" placeholder="如：12345678, wxid_xxx" /></div>
+            <div class="field"><label>发送者白名单（逗号分隔，留空不限制）</label><input id="setBotWhitelist" value="${esc((s.botWhitelist || []).join(', '))}" placeholder="如：12345678, wxid_xxx" /></div>
             <div><button class="btn primary" id="saveSettingsBtn">保存全部系统与通道设置</button></div>
           </div>
         </div>
 
         <div class="section-card">
           <div style="display:flex;align-items:center;justify-content:space-between">
-            <h2>独立用户与 RBAC 授权管理</h2>
-            <button class="btn sm primary" id="openAddUserBtn">+ 新增用户</button>
+            <h2>${IC.shield}独立用户与 RBAC 授权管理</h2>
+            <button class="btn sm primary" id="openAddUserBtn">${IC.plus}新增用户</button>
           </div>
           ${state.me?.trustProxySso ? '<p style="font-size:12px;color:var(--green)">当前已启用门户 SSO 模式：通过 Homelab 门户进入的用户会自动按门户角色映射权限；下方用户表供独立访问时使用。</p>' : ''}
           <table class="user-table">
@@ -1096,8 +1107,8 @@ function renderAdminSettingsMain(): string {
                   <td>${esc(u.note || '-')}</td>
                   <td>${u.enabled ? '启用' : '禁用'}</td>
                   <td>
-                    <button class="btn sm" data-edit-user="${esc(u.username)}">编辑</button>
-                    ${u.username !== state.me?.username ? `<button class="btn sm danger" data-del-user="${esc(u.username)}">删除</button>` : ''}
+                    <button class="btn sm" data-edit-user="${esc(u.username)}">${IC.edit}编辑</button>
+                    ${u.username !== state.me?.username ? `<button class="btn sm danger icon-only" data-del-user="${esc(u.username)}" title="删除">${IC.trash}</button>` : ''}
                   </td>
                 </tr>
               `).join('')}
@@ -1115,10 +1126,10 @@ function renderModal(): string {
       <div class="modal-backdrop" id="modalBackdrop">
         <div class="pdf-modal-box">
           <div class="modal-head">
-            <h3>📄 ${esc(state.pdfPreviewTitle || 'PDF 在线预览')}</h3>
+            <h3>${esc(state.pdfPreviewTitle || 'PDF 在线预览')}</h3>
             <div style="display:flex;gap:8px">
               <a class="btn sm" href="${esc(state.pdfPreviewUrl)}" download="${esc(state.pdfPreviewTitle || 'document.pdf')}">下载 PDF</a>
-              <button class="btn sm" id="closeModalBtn">✕</button>
+              <button class="btn sm icon-only" id="closeModalBtn">${IC.close}</button>
             </div>
           </div>
           <iframe src="${esc(state.pdfPreviewUrl)}"></iframe>
@@ -1132,12 +1143,9 @@ function renderModal(): string {
     return `
       <div class="modal-backdrop" id="modalBackdrop">
         <div class="modal-box">
-          <div class="modal-head"><h3>🔔 消息提醒与提示音</h3><button class="btn sm" id="closeModalBtn">✕</button></div>
+          <div class="modal-head"><h3>消息提醒与提示音</h3><button class="btn sm icon-only" id="closeModalBtn">${IC.close}</button></div>
           <div class="form-grid">
-            <label style="display:flex;align-items:center;gap:8px;cursor:pointer">
-              <input type="checkbox" id="nfSound" ${n.soundEnabled ? 'checked' : ''} />
-              <span>AI 回复完成时播放提示音</span>
-            </label>
+            <label style="display:flex;align-items:center;gap:8px;cursor:pointer"><input type="checkbox" id="nfSound" ${n.soundEnabled ? 'checked' : ''} /><span>AI 回复完成时播放提示音</span></label>
             <div class="field">
               <label>内置原创提示音（WebAudio 合成）</label>
               <div style="display:flex;gap:8px">
@@ -1147,21 +1155,16 @@ function renderModal(): string {
                   <option value="marimba" ${n.soundPack === 'marimba' ? 'selected' : ''}>温暖木琴</option>
                   <option value="piano" ${n.soundPack === 'piano' ? 'selected' : ''}>柔和钢琴</option>
                 </select>
-                <button class="btn sm" type="button" id="testSoundBtn">🔊 试听</button>
+                <button class="btn sm" type="button" id="testSoundBtn">${IC.volume}试听</button>
               </div>
             </div>
             <div class="field">
               <label>提示音音量：${Math.round(n.volume * 100)}%</label>
               <input type="range" id="nfVol" min="10" max="100" value="${Math.round(n.volume * 100)}" />
             </div>
-            <label style="display:flex;align-items:center;gap:8px;cursor:pointer">
-              <input type="checkbox" id="nfBrowser" ${n.browserNotify ? 'checked' : ''} />
-              <span>标签页在后台时弹出浏览器系统通知</span>
-            </label>
+            <label style="display:flex;align-items:center;gap:8px;cursor:pointer"><input type="checkbox" id="nfBrowser" ${n.browserNotify ? 'checked' : ''} /><span>标签页在后台时弹出浏览器系统通知</span></label>
           </div>
-          <div class="modal-foot">
-            <button class="btn primary" id="saveNotifyBtn">保存</button>
-          </div>
+          <div class="modal-foot"><button class="btn primary" id="saveNotifyBtn">保存</button></div>
         </div>
       </div>
     `;
@@ -1171,10 +1174,10 @@ function renderModal(): string {
     return `
       <div class="modal-backdrop" id="modalBackdrop">
         <div class="modal-box">
-          <div class="modal-head"><h3>📒 选择要引用的笔记</h3><button class="btn sm" id="closeModalBtn">✕</button></div>
+          <div class="modal-head"><h3>选择要引用的笔记</h3><button class="btn sm icon-only" id="closeModalBtn">${IC.close}</button></div>
           <div style="display:flex;flex-direction:column;gap:8px;max-height:55vh;overflow-y:auto">
             ${state.notes.map(n => `
-              <button class="list-item" style="text-align:left;background:var(--bg-input)" data-pick-note="${esc(n.id)}">
+              <button class="list-item" style="text-align:left;background:var(--glass-input)" data-pick-note="${esc(n.id)}">
                 <div class="item-name">${esc(n.title)}</div>
                 <div class="quota-text">${esc((n.content || '').slice(0, 80))}</div>
               </button>
@@ -1189,22 +1192,13 @@ function renderModal(): string {
     return `
       <div class="modal-backdrop" id="modalBackdrop">
         <div class="modal-box">
-          <div class="modal-head"><h3>📦 导入叠号 .maam 加密备份</h3><button class="btn sm" id="closeModalBtn">✕</button></div>
+          <div class="modal-head"><h3>导入叠号 .maam 加密备份</h3><button class="btn sm icon-only" id="closeModalBtn">${IC.close}</button></div>
           <div class="form-grid">
             <p style="font-size:12px;color:var(--text-muted)">兼容桌面端/移动端叠号导出的 <code>.maam</code> 文件，增量合并 Muse / Hark / Cue / 小豆 / ChatGPT Dot 账号、Cookie、Dot OAuth、外部 API 与笔记。</p>
-            <div class="field">
-              <label>选择 .maam 备份文件</label>
-              <input type="file" id="maamFileInput" accept=".maam,.json" />
-            </div>
-            <div class="field">
-              <label>同步加密口令</label>
-              <input id="maamPassphrase" type="password" placeholder="导出 .maam 时设置的同步口令" />
-            </div>
+            <div class="field"><label>选择 .maam 备份文件</label><input type="file" id="maamFileInput" accept=".maam,.json" /></div>
+            <div class="field"><label>同步加密口令</label><input id="maamPassphrase" type="password" placeholder="导出 .maam 时设置的同步口令" /></div>
           </div>
-          <div class="modal-foot">
-            <button class="btn" id="cancelModalBtn">取消</button>
-            <button class="btn primary" id="runMaamImportBtn">解密并导入</button>
-          </div>
+          <div class="modal-foot"><button class="btn" id="cancelModalBtn">取消</button><button class="btn primary" id="runMaamImportBtn">解密并导入</button></div>
         </div>
       </div>
     `;
@@ -1216,7 +1210,7 @@ function renderModal(): string {
     return `
       <div class="modal-backdrop" id="modalBackdrop">
         <div class="modal-box">
-          <div class="modal-head"><h3>${a ? '编辑账号' : '新增 AI 账号'}</h3><button class="btn sm" id="closeModalBtn">✕</button></div>
+          <div class="modal-head"><h3>${a ? '编辑账号' : '新增 AI 账号'}</h3><button class="btn sm icon-only" id="closeModalBtn">${IC.close}</button></div>
           <div class="form-grid">
             <div class="field">
               <label>渠道类型</label>
@@ -1234,17 +1228,17 @@ function renderModal(): string {
             <div id="cookieSection" class="form-grid">
               <div class="field">
                 <label>Cookie / Token 凭据${a?.hasCookie ? '（留空保持不变）' : ''}</label>
-                <textarea id="acctCookie" placeholder="粘贴对应平台的 Cookie Header，或使用下方一键登录辅助"></textarea>
+                <textarea id="acctCookie" placeholder="粘贴对应平台的 Cookie Header，或使用下方登录辅助"></textarea>
               </div>
 
               <div id="dotOauthSection" style="display:none">
-                <button class="btn sm primary" type="button" id="startDotOauthBtn">🔗 生成 ChatGPT Dot 官方 OAuth 授权链接</button>
-                ${state.pendingDotOauth ? '<div style="font-size:12px;color:var(--green);margin-top:6px">✅ 已成功换取 Dot OAuth 凭据，点击下方保存账号即可！</div>' : ''}
+                <button class="btn sm primary" type="button" id="startDotOauthBtn">${IC.link}生成 ChatGPT Dot 官方 OAuth 链接</button>
+                ${state.pendingDotOauth ? '<div style="font-size:12px;color:var(--green);margin-top:6px">已成功换取 Dot OAuth 凭据，点击保存即可。</div>' : ''}
                 ${state.dotOauthUrl ? `
                   <div class="field" style="margin-top:8px">
-                    <label>1. 在浏览器打开链接登录 OpenAI：</label>
+                    <label>1. 打开链接登录 OpenAI：</label>
                     <a href="${esc(state.dotOauthUrl)}" target="_blank" style="color:var(--accent);word-break:break-all;font-size:12px">${esc(state.dotOauthUrl)}</a>
-                    <label style="margin-top:6px">2. 跳转 localhost:1455 报错页后，复制地址栏完整 URL 粘贴到此处：</label>
+                    <label style="margin-top:6px">2. 跳转 localhost:1455 后复制地址栏完整 URL 粘贴到此处：</label>
                     <div style="display:flex;gap:6px">
                       <input id="dotCallbackInput" placeholder="http://localhost:1455/auth/callback?code=..." />
                       <button class="btn sm primary" type="button" id="exchangeDotBtn">换取凭据</button>
@@ -1254,17 +1248,15 @@ function renderModal(): string {
               </div>
 
               <div id="xiaodouQrSection" style="display:none">
-                <div style="display:flex;gap:8px;flex-wrap:wrap">
-                  <button class="btn sm primary" type="button" id="startXiaodouQrBtn">📱 扫码登录</button>
-                </div>
+                <button class="btn sm primary" type="button" id="startXiaodouQrBtn">${IC.qr}生成扫码登录二维码</button>
                 ${state.qrImg ? `
                   <div class="qr-box" style="margin-top:8px">
                     <img src="${esc(state.qrImg)}" alt="小豆扫码登录" />
                     <div style="font-size:12px;color:var(--text-muted)">${esc(state.qrStatus || '请使用豆包 / 抖音 App 扫码')}</div>
                   </div>
                 ` : ''}
-                <div class="field" style="margin-top:10px;padding-top:10px;border-top:1px solid var(--border)">
-                  <label>📲 或使用手机号短信验证码登录</label>
+                <div class="field" style="margin-top:10px;padding-top:10px;border-top:1px solid var(--glass-border)">
+                  <label>或使用手机号短信验证码登录</label>
                   <div style="display:flex;gap:6px">
                     <input id="xdSmsMobile" placeholder="11 位手机号" />
                     <button class="btn sm" type="button" id="sendXdSmsBtn">发送验证码</button>
@@ -1277,7 +1269,7 @@ function renderModal(): string {
               </div>
 
               <div id="harkOauthSection" style="display:none">
-                <button class="btn sm primary" type="button" id="startHarkOauthBtn">🔗 生成 Hark OAuth 授权链接</button>
+                <button class="btn sm primary" type="button" id="startHarkOauthBtn">${IC.link}生成 Hark OAuth 授权链接</button>
                 ${state.harkAuthUrl ? `
                   <div class="field" style="margin-top:8px">
                     <label>1. 打开链接登录授权：</label>
@@ -1313,7 +1305,7 @@ function renderModal(): string {
     return `
       <div class="modal-backdrop" id="modalBackdrop">
         <div class="modal-box">
-          <div class="modal-head"><h3>${g ? '编辑群聊、指挥官与成员人设' : '新建多 AI 群聊'}</h3><button class="btn sm" id="closeModalBtn">✕</button></div>
+          <div class="modal-head"><h3>${g ? '编辑群聊、指挥官与成员人设' : '新建多 AI 群聊'}</h3><button class="btn sm icon-only" id="closeModalBtn">${IC.close}</button></div>
           <div class="form-grid">
             <div class="field"><label>群聊名称</label><input id="grpName" value="${esc(g?.name || '')}" placeholder="如：架构评审小组 / 指挥官实战群" /></div>
             <div class="field">
@@ -1322,13 +1314,13 @@ function renderModal(): string {
                 <option value="parallel" ${(g?.mode || 'parallel') === 'parallel' ? 'selected' : ''}>并行讨论（同时回复）</option>
                 <option value="review" ${g?.mode === 'review' ? 'selected' : ''}>评审流（依次评审补充）</option>
                 <option value="a2a" ${g?.mode === 'a2a' ? 'selected' : ''}>A2A 接力（依次推进）</option>
-                <option value="commander" ${g?.mode === 'commander' ? 'selected' : ''}>🎖️ 指挥官派活（自动拆解 → 并行执行 → 指挥官汇总）</option>
+                <option value="commander" ${g?.mode === 'commander' ? 'selected' : ''}>指挥官派活（拆解 → 并行执行 → 汇总）</option>
               </select>
             </div>
             <div class="field"><label>共享上下文 / 技能指令（可选）</label><textarea id="grpContext" placeholder="所有群成员共享的背景信息…">${esc(g?.sharedContext || '')}</textarea></div>
             <div class="field">
               <label>勾选成员、设置独立人设 & 指定指挥官</label>
-              <div style="display:flex;flex-direction:column;gap:8px;max-height:240px;overflow-y:auto;padding:8px;background:var(--bg-input);border-radius:9px">
+              <div style="display:flex;flex-direction:column;gap:8px;max-height:240px;overflow-y:auto;padding:8px;background:var(--glass-input);border-radius:10px">
                 ${state.accounts.map(a => `
                   <div class="member-role-row">
                     <div class="member-role-top">
@@ -1340,7 +1332,7 @@ function renderModal(): string {
                         <input type="radio" name="grpCommander" value="${esc(a.uuid)}" ${g?.commanderUuid === a.uuid ? 'checked' : ''} /> 设为指挥官
                       </label>
                     </div>
-                    <input class="grp-member-role" data-role-for="${esc(a.uuid)}" value="${esc(memberMap.get(a.uuid) || '')}" placeholder="该成员的独立人设 / 职责（可选，如：后端安全专家）" style="font-size:12px;padding:6px 9px" />
+                    <input class="grp-member-role" data-role-for="${esc(a.uuid)}" value="${esc(memberMap.get(a.uuid) || '')}" placeholder="独立人设 / 职责（可选，如：后端安全专家）" style="font-size:12px;padding:6px 9px" />
                   </div>
                 `).join('') || '<span style="color:var(--text-dim)">暂无可用账号</span>'}
               </div>
@@ -1357,7 +1349,7 @@ function renderModal(): string {
     return `
       <div class="modal-backdrop" id="modalBackdrop">
         <div class="modal-box">
-          <div class="modal-head"><h3>${u ? '编辑用户' : '新增授权用户'}</h3><button class="btn sm" id="closeModalBtn">✕</button></div>
+          <div class="modal-head"><h3>${u ? '编辑用户' : '新增授权用户'}</h3><button class="btn sm icon-only" id="closeModalBtn">${IC.close}</button></div>
           <div class="form-grid">
             <div class="field"><label>用户名</label><input id="usrName" value="${esc(u?.username || '')}" ${u ? 'disabled' : ''} placeholder="字母或数字" /></div>
             <div class="field"><label>密码${u ? '（留空不修改）' : '（至少 6 位）'}</label><input id="usrPass" type="password" placeholder="请输入密码" /></div>
@@ -1418,24 +1410,29 @@ function bindWorkbenchEvents() {
   });
 
   document.getElementById('openNotifyBtn')?.addEventListener('click', () => { state.modal = 'notify'; render(); });
-  document.getElementById('toggleThemeBtn')?.addEventListener('click', () => {
-    state.theme = state.theme === 'dark' ? 'light' : 'dark';
-    localStorage.setItem('diehao_theme', state.theme);
-    document.documentElement.setAttribute('data-theme', state.theme);
-    render();
-  });
+  document.getElementById('openNotifyHeadBtn')?.addEventListener('click', () => { state.modal = 'notify'; render(); });
+  document.getElementById('toggleThemeBtn')?.addEventListener('click', toggleGlassTheme);
+  document.getElementById('toggleThemeHeadBtn')?.addEventListener('click', toggleGlassTheme);
   document.getElementById('logoutBtn')?.addEventListener('click', async () => {
     await api('/api/auth/logout', { method: 'POST' });
     state.me = { authenticated: false };
     render();
   });
   document.getElementById('toggleListBtn')?.addEventListener('click', () => {
-    if (window.innerWidth <= 768) state.mobileShowList = !state.mobileShowList;
+    if (window.innerWidth <= 820) state.mobileShowList = !state.mobileShowList;
     else state.listCollapsed = !state.listCollapsed;
     render();
   });
 
-  // PDF preview cards & save message to note
+  // Pointer-tracking glass sheen on admin cards
+  document.querySelectorAll<HTMLElement>('.admin-card').forEach(card => {
+    card.addEventListener('mousemove', e => {
+      const r = card.getBoundingClientRect();
+      card.style.setProperty('--mx', (e.clientX - r.left) + 'px');
+      card.style.setProperty('--my', (e.clientY - r.top) + 'px');
+    });
+  });
+
   document.querySelectorAll<HTMLElement>('[data-preview-pdf]').forEach(btn => {
     btn.onclick = () => {
       state.pdfPreviewUrl = btn.dataset.previewPdf || '';
@@ -1448,10 +1445,7 @@ function bindWorkbenchEvents() {
     btn.onclick = async () => {
       const m = state.chatMessages[Number(btn.dataset.saveMsgNote)];
       if (!m) return;
-      const res = await api<{ note: WebNote }>('/api/notes', {
-        method: 'POST',
-        body: JSON.stringify({ title: `收藏：${m.senderName || 'AI'}`, content: m.content }),
-      });
+      const res = await api<{ note: WebNote }>('/api/notes', { method: 'POST', body: JSON.stringify({ title: `收藏：${m.senderName || 'AI'}`, content: m.content }) });
       state.notes.unshift(res.note);
       showToast('已收藏到全局笔记本');
     };
@@ -1461,16 +1455,12 @@ function bindWorkbenchEvents() {
       const g = state.groups.find(x => x.id === state.activeGroupId);
       const m = g?.messages[Number(btn.dataset.saveGmsgNote)];
       if (!m) return;
-      const res = await api<{ note: WebNote }>('/api/notes', {
-        method: 'POST',
-        body: JSON.stringify({ title: `群聊收藏：${m.senderName || 'AI'}`, content: m.content }),
-      });
+      const res = await api<{ note: WebNote }>('/api/notes', { method: 'POST', body: JSON.stringify({ title: `群聊收藏：${m.senderName || 'AI'}`, content: m.content }) });
       state.notes.unshift(res.note);
       showToast('已收藏到全局笔记本');
     };
   });
 
-  // Attachments (upload, paste, drag-drop, remove)
   document.getElementById('chatFileInput')?.addEventListener('change', e => {
     const files = (e.target as HTMLInputElement).files;
     if (files && files.length > 0) readFilesAsAttachments(files);
@@ -1480,16 +1470,8 @@ function bindWorkbenchEvents() {
   });
   const dropZone = document.getElementById('composerDropZone');
   dropZone?.addEventListener('dragover', e => { e.preventDefault(); });
-  dropZone?.addEventListener('drop', e => {
-    e.preventDefault();
-    if (e.dataTransfer?.files?.length) readFilesAsAttachments(e.dataTransfer.files);
-  });
-  const pasteHandler = (e: ClipboardEvent) => {
-    if (e.clipboardData?.files?.length) {
-      e.preventDefault();
-      readFilesAsAttachments(e.clipboardData.files);
-    }
-  };
+  dropZone?.addEventListener('drop', e => { e.preventDefault(); if (e.dataTransfer?.files?.length) readFilesAsAttachments(e.dataTransfer.files); });
+  const pasteHandler = (e: ClipboardEvent) => { if (e.clipboardData?.files?.length) { e.preventDefault(); readFilesAsAttachments(e.clipboardData.files); } };
   document.getElementById('chatInput')?.addEventListener('paste', pasteHandler as any);
   document.getElementById('groupInput')?.addEventListener('paste', pasteHandler as any);
   document.getElementById('openNotePickerBtn')?.addEventListener('click', () => { state.modal = 'notePicker'; render(); });
@@ -1507,8 +1489,7 @@ function bindWorkbenchEvents() {
       state.activeChatKey = el.dataset.chatKey || '';
       state.mobileShowList = false;
       await loadChatHistory(state.activeChatKey);
-      render();
-      scrollChatBottom();
+      render(); scrollChatBottom();
     };
   });
 
@@ -1521,48 +1502,32 @@ function bindWorkbenchEvents() {
     sendDirectChat(val);
   };
   document.getElementById('sendChatBtn')?.addEventListener('click', sendChatHandler);
-  document.getElementById('chatInput')?.addEventListener('keydown', e => {
-    if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendChatHandler(); }
-  });
+  document.getElementById('chatInput')?.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendChatHandler(); } });
   document.getElementById('clearChatBtn')?.addEventListener('click', async () => {
     if (!confirm('确认清空当前对话记录？')) return;
     await api(`/api/chat/history/${encodeURIComponent(state.activeChatKey)}`, { method: 'DELETE' });
-    state.chatMessages = [];
-    render();
+    state.chatMessages = []; render();
   });
 
-  // Groups
   document.querySelectorAll<HTMLElement>('[data-group-id]').forEach(el => {
     el.onclick = () => { state.activeGroupId = el.dataset.groupId || ''; state.mobileShowList = false; render(); scrollChatBottom(); };
   });
   document.getElementById('newGroupBtn')?.addEventListener('click', () => { state.editingGroup = null; state.modal = 'group'; render(); });
-  document.getElementById('editGroupBtn')?.addEventListener('click', () => {
-    state.editingGroup = state.groups.find(g => g.id === state.activeGroupId) || null;
-    state.modal = 'group';
-    render();
-  });
+  document.getElementById('editGroupBtn')?.addEventListener('click', () => { state.editingGroup = state.groups.find(g => g.id === state.activeGroupId) || null; state.modal = 'group'; render(); });
   document.getElementById('deleteGroupBtn')?.addEventListener('click', async () => {
     if (!confirm('确认删除该群聊？')) return;
     await api(`/api/groups/${encodeURIComponent(state.activeGroupId)}`, { method: 'DELETE' });
-    state.activeGroupId = '';
-    await refreshAllData();
-    render();
+    state.activeGroupId = ''; await refreshAllData(); render();
   });
   document.getElementById('groupModeSelect')?.addEventListener('change', async e => {
     const g = state.groups.find(x => x.id === state.activeGroupId);
     if (!g) return;
     g.mode = (e.target as HTMLSelectElement).value;
-    await api(`/api/groups/${encodeURIComponent(g.id)}`, {
-      method: 'PUT',
-      body: JSON.stringify({ name: g.name, mode: g.mode, sharedContext: g.sharedContext, commanderUuid: g.commanderUuid, members: g.members }),
-    });
+    await api(`/api/groups/${encodeURIComponent(g.id)}`, { method: 'PUT', body: JSON.stringify({ name: g.name, mode: g.mode, sharedContext: g.sharedContext, commanderUuid: g.commanderUuid, members: g.members }) });
     render();
   });
   document.querySelectorAll<HTMLElement>('[data-insert-mention]').forEach(btn => {
-    btn.onclick = () => {
-      const inp = document.getElementById('groupInput') as HTMLTextAreaElement | null;
-      if (inp) { inp.value += btn.dataset.insertMention || ''; inp.focus(); }
-    };
+    btn.onclick = () => { const inp = document.getElementById('groupInput') as HTMLTextAreaElement | null; if (inp) { inp.value += btn.dataset.insertMention || ''; inp.focus(); } };
   });
   const sendGroupHandler = () => {
     const inp = document.getElementById('groupInput') as HTMLTextAreaElement | null;
@@ -1573,19 +1538,14 @@ function bindWorkbenchEvents() {
     sendGroupChat(val);
   };
   document.getElementById('sendGroupBtn')?.addEventListener('click', sendGroupHandler);
-  document.getElementById('groupInput')?.addEventListener('keydown', e => {
-    if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendGroupHandler(); }
-  });
+  document.getElementById('groupInput')?.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendGroupHandler(); } });
 
-  // Notes
   document.querySelectorAll<HTMLElement>('[data-note-id]').forEach(el => {
     el.onclick = () => { state.activeNoteId = el.dataset.noteId || ''; state.mobileShowList = false; render(); };
   });
   document.getElementById('newNoteBtn')?.addEventListener('click', async () => {
     const res = await api<{ note: WebNote }>('/api/notes', { method: 'POST', body: JSON.stringify({ title: '新笔记', content: '' }) });
-    state.notes.unshift(res.note);
-    state.activeNoteId = res.note.id;
-    render();
+    state.notes.unshift(res.note); state.activeNoteId = res.note.id; render();
   });
   document.getElementById('saveNoteBtn')?.addEventListener('click', async () => {
     const n = state.notes.find(x => x.id === state.activeNoteId);
@@ -1593,34 +1553,24 @@ function bindWorkbenchEvents() {
     const title = (document.getElementById('noteTitleInput') as HTMLInputElement).value;
     const content = (document.getElementById('noteBodyInput') as HTMLTextAreaElement).value;
     await api(`/api/notes/${encodeURIComponent(n.id)}`, { method: 'PUT', body: JSON.stringify({ title, content, pinned: n.pinned, tags: n.tags }) });
-    n.title = title; n.content = content;
-    showToast('笔记已保存');
-    render();
+    n.title = title; n.content = content; showToast('笔记已保存'); render();
   });
   document.getElementById('exportNoteBtn')?.addEventListener('click', () => {
     const n = state.notes.find(x => x.id === state.activeNoteId);
     if (!n) return;
     const blob = new Blob([`# ${n.title}\n\n${n.content}`], { type: 'text/markdown;charset=utf-8' });
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
-    a.download = `${n.title || 'note'}.md`;
-    a.click();
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `${n.title || 'note'}.md`; a.click();
   });
   document.getElementById('deleteNoteBtn')?.addEventListener('click', async () => {
     if (!confirm('确认删除该笔记？')) return;
     await api(`/api/notes/${encodeURIComponent(state.activeNoteId)}`, { method: 'DELETE' });
-    state.activeNoteId = '';
-    await refreshAllData();
-    render();
+    state.activeNoteId = ''; await refreshAllData(); render();
   });
 
-  // Admin accounts
   const openAddAcct = () => {
-    stopQrPoll();
-    state.editingAccount = null;
+    stopQrPoll(); state.editingAccount = null;
     state.qrImg = ''; state.qrToken = ''; state.harkAuthUrl = ''; state.dotOauthUrl = ''; state.pendingDotOauth = null;
-    state.modal = 'account';
-    render();
+    state.modal = 'account'; render();
   };
   document.getElementById('quickAddAccountBtn')?.addEventListener('click', openAddAcct);
   document.getElementById('openAddAccountBtn')?.addEventListener('click', openAddAcct);
@@ -1645,8 +1595,7 @@ function bindWorkbenchEvents() {
       stopQrPoll();
       state.editingAccount = state.adminAccounts.find(x => x.uuid === btn.dataset.editAcct) || null;
       state.qrImg = ''; state.harkAuthUrl = ''; state.dotOauthUrl = ''; state.pendingDotOauth = null;
-      state.modal = 'account';
-      render();
+      state.modal = 'account'; render();
     };
   });
   document.querySelectorAll<HTMLElement>('[data-toggle-acct]').forEach(btn => {
@@ -1665,7 +1614,6 @@ function bindWorkbenchEvents() {
     };
   });
 
-  // Admin settings & users
   document.getElementById('saveSettingsBtn')?.addEventListener('click', async () => {
     const wlRaw = (document.getElementById('setBotWhitelist') as HTMLInputElement).value;
     const payload: WebSettings = {
@@ -1681,8 +1629,7 @@ function bindWorkbenchEvents() {
       botWhitelist: wlRaw.split(',').map(s => s.trim()).filter(Boolean),
     };
     await api('/api/admin/settings', { method: 'PUT', body: JSON.stringify(payload) });
-    state.settings = payload;
-    document.title = payload.siteTitle;
+    state.settings = payload; document.title = payload.siteTitle;
     showToast('全部系统与通道设置已保存');
   });
   document.getElementById('openAddUserBtn')?.addEventListener('click', () => { state.editingUser = null; state.modal = 'user'; render(); });
@@ -1697,7 +1644,6 @@ function bindWorkbenchEvents() {
     };
   });
 
-  // Modal close
   const closeModal = () => { stopQrPoll(); state.modal = null; render(); };
   document.getElementById('closeModalBtn')?.addEventListener('click', closeModal);
   document.getElementById('cancelModalBtn')?.addEventListener('click', closeModal);
@@ -1710,9 +1656,7 @@ function bindWorkbenchEvents() {
     });
     document.getElementById('saveNotifyBtn')?.addEventListener('click', async () => {
       const browserNotify = (document.getElementById('nfBrowser') as HTMLInputElement).checked;
-      if (browserNotify && 'Notification' in window && Notification.permission === 'default') {
-        await Notification.requestPermission();
-      }
+      if (browserNotify && 'Notification' in window && Notification.permission === 'default') await Notification.requestPermission();
       state.notify = {
         soundEnabled: (document.getElementById('nfSound') as HTMLInputElement).checked,
         soundPack: (document.getElementById('nfPack') as HTMLSelectElement).value as NotifyPrefs['soundPack'],
@@ -1720,9 +1664,7 @@ function bindWorkbenchEvents() {
         browserNotify,
       };
       localStorage.setItem('diehao_notify', JSON.stringify(state.notify));
-      state.modal = null;
-      showToast('提醒设置已保存');
-      render();
+      state.modal = null; showToast('提醒设置已保存'); render();
     });
   }
 
@@ -1730,14 +1672,10 @@ function bindWorkbenchEvents() {
     document.querySelectorAll<HTMLElement>('[data-pick-note]').forEach(btn => {
       btn.onclick = () => {
         const n = state.notes.find(x => x.id === btn.dataset.pickNote);
-        state.modal = null;
-        render();
+        state.modal = null; render();
         if (!n) return;
         const inp = (document.getElementById('chatInput') || document.getElementById('groupInput')) as HTMLTextAreaElement | null;
-        if (inp) {
-          inp.value = `${inp.value}${inp.value ? '\n\n' : ''}[引用笔记：${n.title}]\n${n.content}\n`;
-          inp.focus();
-        }
+        if (inp) { inp.value = `${inp.value}${inp.value ? '\n\n' : ''}[引用笔记：${n.title}]\n${n.content}\n`; inp.focus(); }
       };
     });
   }
@@ -1752,8 +1690,7 @@ function bindWorkbenchEvents() {
         const text = await fi.files[0].text();
         const res = await api('/api/admin/import/maam', { method: 'POST', body: JSON.stringify({ bundleJson: text, passphrase: pass }) });
         const sm = res.summary;
-        state.modal = null;
-        await refreshAllData();
+        state.modal = null; await refreshAllData();
         showToast(`导入成功：新增 ${sm.addedAccounts} 号，更新 ${sm.updatedAccounts} 号，API ${sm.importedExternalApis} 个，笔记 ${sm.importedNotes} 篇`);
         render();
       } catch (e: any) { showToast(e.message); }
@@ -1765,22 +1702,14 @@ function bindWorkbenchEvents() {
     document.getElementById('acctProvider')?.addEventListener('change', updateAccountModalVisibility);
 
     document.getElementById('startDotOauthBtn')?.addEventListener('click', async () => {
-      try {
-        const res = await api('/api/admin/dot/oauth/start', { method: 'POST' });
-        state.dotOauthState = res.state;
-        state.dotOauthUrl = res.authUrl;
-        render();
-      } catch (e: any) { showToast(e.message); }
+      try { const res = await api('/api/admin/dot/oauth/start', { method: 'POST' }); state.dotOauthState = res.state; state.dotOauthUrl = res.authUrl; render(); } catch (e: any) { showToast(e.message); }
     });
     document.getElementById('exchangeDotBtn')?.addEventListener('click', async () => {
       const callbackInput = (document.getElementById('dotCallbackInput') as HTMLInputElement)?.value.trim();
       if (!callbackInput) return showToast('请粘贴回调 URL');
       try {
         const proxyUrl = (document.getElementById('acctProxy') as HTMLInputElement)?.value.trim() || undefined;
-        const res = await api('/api/admin/dot/oauth/exchange', {
-          method: 'POST',
-          body: JSON.stringify({ state: state.dotOauthState, callbackInput, proxyUrl }),
-        });
+        const res = await api('/api/admin/dot/oauth/exchange', { method: 'POST', body: JSON.stringify({ state: state.dotOauthState, callbackInput, proxyUrl }) });
         state.pendingDotOauth = res.dotOauth;
         showToast(`Dot OAuth 成功 (${res.email || res.planType || 'ChatGPT'})`);
         render();
@@ -1792,11 +1721,7 @@ function bindWorkbenchEvents() {
     document.getElementById('sendXdSmsBtn')?.addEventListener('click', async () => {
       const mobile = (document.getElementById('xdSmsMobile') as HTMLInputElement)?.value.trim();
       if (!mobile) return showToast('请输入手机号');
-      try {
-        const proxyUrl = (document.getElementById('acctProxy') as HTMLInputElement)?.value.trim() || undefined;
-        await api('/api/admin/xiaodou/sms/send', { method: 'POST', body: JSON.stringify({ mobile, proxyUrl }) });
-        showToast('短信验证码已发送，请查收');
-      } catch (e: any) { showToast(e.message); }
+      try { const proxyUrl = (document.getElementById('acctProxy') as HTMLInputElement)?.value.trim() || undefined; await api('/api/admin/xiaodou/sms/send', { method: 'POST', body: JSON.stringify({ mobile, proxyUrl }) }); showToast('短信验证码已发送'); } catch (e: any) { showToast(e.message); }
     });
     document.getElementById('verifyXdSmsBtn')?.addEventListener('click', async () => {
       const mobile = (document.getElementById('xdSmsMobile') as HTMLInputElement)?.value.trim();
@@ -1825,13 +1750,11 @@ function bindWorkbenchEvents() {
             const p = await api('/api/admin/xiaodou/qr/poll', { method: 'POST', body: JSON.stringify({ token: state.qrToken, proxyUrl }) });
             if (p.status === 'scanned') { state.qrStatus = '已扫码，请在手机上点击确认…'; render(); }
             else if (p.status === 'confirmed') {
-              stopQrPoll();
-              state.qrStatus = '✅ 登录成功，已自动填入 Cookie！';
-              render();
+              stopQrPoll(); state.qrStatus = '登录成功，已自动填入 Cookie'; render();
               const ck = document.getElementById('acctCookie') as HTMLTextAreaElement | null;
               if (ck) ck.value = p.cookieHeader || '';
             } else if (p.status === 'expired' || p.status === 'failed') {
-              stopQrPoll(); state.qrStatus = `❌ ${p.error || '二维码已过期'}`; render();
+              stopQrPoll(); state.qrStatus = p.error || '二维码已过期'; render();
             }
           } catch {}
         }, 2200);
@@ -1839,11 +1762,7 @@ function bindWorkbenchEvents() {
     });
 
     document.getElementById('startHarkOauthBtn')?.addEventListener('click', async () => {
-      try {
-        const proxyUrl = (document.getElementById('acctProxy') as HTMLInputElement)?.value.trim() || undefined;
-        const res = await api('/api/admin/hark/oauth/start', { method: 'POST', body: JSON.stringify({ proxyUrl }) });
-        state.harkNonce = res.nonce; state.harkAuthUrl = res.authUrl; render();
-      } catch (e: any) { showToast(e.message); }
+      try { const proxyUrl = (document.getElementById('acctProxy') as HTMLInputElement)?.value.trim() || undefined; const res = await api('/api/admin/hark/oauth/start', { method: 'POST', body: JSON.stringify({ proxyUrl }) }); state.harkNonce = res.nonce; state.harkAuthUrl = res.authUrl; render(); } catch (e: any) { showToast(e.message); }
     });
     document.getElementById('redeemHarkBtn')?.addEventListener('click', async () => {
       const callbackUrl = (document.getElementById('harkCallbackInput') as HTMLInputElement)?.value.trim();
@@ -1869,16 +1788,9 @@ function bindWorkbenchEvents() {
       try {
         const body: any = { providerId, alias, cookieHeader, baseUrl, apiKey, model, systemPrompt, proxyUrl };
         if (state.pendingDotOauth) body.dotOauth = state.pendingDotOauth;
-        if (state.editingAccount) {
-          await api(`/api/admin/accounts/${encodeURIComponent(state.editingAccount.uuid)}`, { method: 'PUT', body: JSON.stringify(body) });
-        } else {
-          await api('/api/admin/accounts', { method: 'POST', body: JSON.stringify(body) });
-        }
-        stopQrPoll();
-        state.modal = null;
-        await refreshAllData();
-        showToast('账号已保存');
-        render();
+        if (state.editingAccount) await api(`/api/admin/accounts/${encodeURIComponent(state.editingAccount.uuid)}`, { method: 'PUT', body: JSON.stringify(body) });
+        else await api('/api/admin/accounts', { method: 'POST', body: JSON.stringify(body) });
+        stopQrPoll(); state.modal = null; await refreshAllData(); showToast('账号已保存'); render();
       } catch (e: any) { showToast(e.message); }
     });
   }
@@ -1897,15 +1809,9 @@ function bindWorkbenchEvents() {
       if (members.length === 0) return showToast('请至少选择一个 AI 成员');
       try {
         const payload = { name, mode, sharedContext, commanderUuid, members };
-        if (state.editingGroup) {
-          await api(`/api/groups/${encodeURIComponent(state.editingGroup.id)}`, { method: 'PUT', body: JSON.stringify(payload) });
-        } else {
-          const res = await api<{ group: WebGroup }>('/api/groups', { method: 'POST', body: JSON.stringify(payload) });
-          state.activeGroupId = res.group.id;
-        }
-        state.modal = null;
-        await refreshAllData();
-        render();
+        if (state.editingGroup) await api(`/api/groups/${encodeURIComponent(state.editingGroup.id)}`, { method: 'PUT', body: JSON.stringify(payload) });
+        else { const res = await api<{ group: WebGroup }>('/api/groups', { method: 'POST', body: JSON.stringify(payload) }); state.activeGroupId = res.group.id; }
+        state.modal = null; await refreshAllData(); render();
       } catch (e: any) { showToast(e.message); }
     });
   }
@@ -1919,10 +1825,7 @@ function bindWorkbenchEvents() {
       const enabled = (document.getElementById('usrEnabled') as HTMLInputElement).checked;
       try {
         await api('/api/admin/users', { method: 'POST', body: JSON.stringify({ username, password: password || undefined, role, note, enabled }) });
-        state.modal = null;
-        await refreshAllData();
-        showToast('用户已保存');
-        render();
+        state.modal = null; await refreshAllData(); showToast('用户已保存'); render();
       } catch (e: any) { showToast(e.message); }
     });
   }
