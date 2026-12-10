@@ -10,6 +10,16 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use uuid::Uuid;
 
 const HARK_API_BASE: &str = "https://app.hark.com/api";
+const HARK_CF_CHALLENGE_MSG: &str = "Hark 触发 Cloudflare 节点风控 (403)，请为该账号配置更干净的独立代理";
+
+fn is_cloudflare_challenge(resp: &reqwest::Response) -> bool {
+  resp.status().as_u16() == 403
+    && resp
+      .headers()
+      .get("cf-mitigated")
+      .and_then(|v| v.to_str().ok())
+      .is_some_and(|v| v.eq_ignore_ascii_case("challenge"))
+}
 
 #[derive(Debug, Clone)]
 pub struct HarkAccountStatus {
@@ -72,6 +82,9 @@ pub async fn check_session(
     Ok(r) => r,
     Err(e) => return ProtocolOutcome::FallbackWebView(format!("Hark 会话检查请求失败: {e}")),
   };
+  if is_cloudflare_challenge(&resp) {
+    return ProtocolOutcome::FallbackWebView(HARK_CF_CHALLENGE_MSG.to_string());
+  }
   if resp.status().as_u16() == 401 || resp.status().as_u16() == 403 {
     return ProtocolOutcome::NeedsAuth("Hark 登录已过期".to_string());
   }
@@ -342,6 +355,9 @@ pub async fn fetch_account_status(
     Ok(r) => r,
     Err(e) => return ProtocolOutcome::FallbackWebView(format!("请求 Hark 会话失败: {e}")),
   };
+  if is_cloudflare_challenge(&sess_resp) {
+    return ProtocolOutcome::FallbackWebView(HARK_CF_CHALLENGE_MSG.to_string());
+  }
   if sess_resp.status().as_u16() == 401 || sess_resp.status().as_u16() == 403 {
     return ProtocolOutcome::NeedsAuth("Hark 登录已过期".to_string());
   }
@@ -377,6 +393,9 @@ pub async fn fetch_account_status(
     .send()
     .await
   {
+    if is_cloudflare_challenge(&bill_resp) {
+      return ProtocolOutcome::FallbackWebView(HARK_CF_CHALLENGE_MSG.to_string());
+    }
     let code = bill_resp.status().as_u16();
     if code == 401 || code == 403 {
       return ProtocolOutcome::NeedsAuth("Hark 登录已过期".to_string());
@@ -1107,6 +1126,9 @@ async fn fetch_main_hark_conversation(
     Ok(r) => r,
     Err(e) => return ProtocolOutcome::FallbackWebView(format!("Hark 获取主会话失败: {e}")),
   };
+  if is_cloudflare_challenge(&main_resp) {
+    return ProtocolOutcome::FallbackWebView(HARK_CF_CHALLENGE_MSG.to_string());
+  }
   if main_resp.status().as_u16() == 401 || main_resp.status().as_u16() == 403 {
     return ProtocolOutcome::NeedsAuth("Hark 登录已过期".to_string());
   }
@@ -1159,6 +1181,9 @@ async fn upload_hark_attachments(
       .send()
       .await
       .map_err(|e| format!("Hark 申请上传签名失败: {e}"))?;
+    if is_cloudflare_challenge(&presign_resp) {
+      return Err(HARK_CF_CHALLENGE_MSG.to_string());
+    }
     let p_status = presign_resp.status().as_u16();
     if p_status == 401 || p_status == 403 {
       return Err("NEEDS_AUTH:Hark 登录已过期".to_string());
@@ -1450,6 +1475,9 @@ pub async fn send_and_poll_reply(
       Ok(r) => r,
       Err(e) => return ProtocolOutcome::FallbackWebView(format!("Hark 发送请求失败: {e}")),
     };
+    if is_cloudflare_challenge(&send_resp) {
+      return ProtocolOutcome::FallbackWebView(HARK_CF_CHALLENGE_MSG.to_string());
+    }
     let status = send_resp.status().as_u16();
     if status == 401 || status == 403 {
       return ProtocolOutcome::NeedsAuth("Hark 登录已过期".to_string());
@@ -1643,6 +1671,9 @@ pub async fn resolve_approval_and_resume(
     Ok(r) => r,
     Err(e) => return ProtocolOutcome::FallbackWebView(format!("Hark 提交审批失败: {e}")),
   };
+  if is_cloudflare_challenge(&resp) {
+    return ProtocolOutcome::FallbackWebView(HARK_CF_CHALLENGE_MSG.to_string());
+  }
   let status = resp.status().as_u16();
   if status == 401 || status == 403 {
     return ProtocolOutcome::NeedsAuth("Hark 登录已过期".to_string());

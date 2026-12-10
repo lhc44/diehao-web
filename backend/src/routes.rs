@@ -8,9 +8,11 @@ use crate::state::{
   provider_display_name, AdminAccountView, AppState, ChatMessage, PublicAccountView, WebAccount,
   WebGroup, WebGroupMember, WebNote, WebSettings,
 };
-use crate::storage::{ExternalAgentKind, ExternalAgentRecord, GroupMediaAttachment};
+use crate::storage::{
+  DirectApprovalRequest, ExternalAgentKind, ExternalAgentRecord, GroupMediaAttachment,
+};
 use async_stream::stream;
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
@@ -32,8 +34,10 @@ pub fn build_router(state: AppState) -> Router {
     .route("/api/me", get(get_me))
     // Chat & collaboration (admin + authorized user)
     .route("/api/chat/channels", get(get_chat_channels))
+    .route("/api/chat/search", get(chat_search))
     .route("/api/chat/history/:target_id", get(get_chat_history).delete(clear_chat_history))
     .route("/api/chat/send", post(chat_send_sse))
+    .route("/api/chat/approval", post(chat_approval_sse))
     .route("/api/groups", get(list_groups).post(create_group))
     .route("/api/groups/:id", put(update_group).delete(delete_group))
     .route("/api/groups/:id/send", post(group_send_sse))
@@ -47,6 +51,8 @@ pub fn build_router(state: AppState) -> Router {
     )
     .route("/api/admin/accounts/:uuid/refresh", post(admin_refresh_account))
     .route("/api/admin/accounts/refresh-all", post(admin_refresh_all_accounts))
+    .route("/api/admin/accounts/check-proxies", post(admin_check_proxies))
+    .route("/api/admin/accounts/reorder", post(admin_reorder_accounts))
     .route(
       "/api/admin/accounts/:uuid/sync-cue-agents",
       post(admin_sync_cue_agents),
@@ -188,12 +194,123 @@ async fn get_chat_channels(State(state): State<AppState>, headers: HeaderMap) ->
     json!({ "id": "openai_api", "name": "OpenAI 兼容 API", "badge": "API通道" }),
   ];
 
+  let mut previews = serde_json::Map::new();
+  for a in &public_accounts {
+    let msgs = state.load_chat_history(&user.username, &a.uuid);
+    if let Some(last) = msgs.last() {
+      let snippet: String = last.content.replace('\n', " ").chars().take(48).collect();
+      previews.insert(
+        a.uuid.clone(),
+        json!({ "text": snippet, "atMs": last.created_at_ms }),
+      );
+    }
+  }
+  for pid in ["muse", "hark", "cue", "xiaodou", "dot", "openai_api"] {
+    let key = format!("auto:{pid}");
+    let msgs = state.load_chat_history(&user.username, &key);
+    if let Some(last) = msgs.last() {
+      let snippet: String = last.content.replace('\n', " ").chars().take(48).collect();
+      previews.insert(key, json!({ "text": snippet, "atMs": last.created_at_ms }));
+    }
+  }
+
   Json(json!({
     "role": user.role,
     "providers": providers,
-    "accounts": public_accounts
+    "accounts": public_accounts,
+    "previews": previews
   }))
   .into_response()
+}
+
+#[derive(Deserialize)]
+struct SearchQuery {
+  #[serde(default)]
+  q: String,
+}
+
+async fn chat_search(
+  State(state): State<AppState>,
+  headers: HeaderMap,
+  Query(query): Query<SearchQuery>,
+) -> Response {
+  let user = match require_user(&state, &headers).await {
+    Ok(u) => u,
+    Err(r) => return r,
+  };
+  let q = query.q.trim().to_lowercase();
+  if q.is_empty() {
+    return Json(json!({ "hits": [] })).into_response();
+  }
+
+  let accounts = state.accounts.read().await;
+  let mut name_map = std::collections::HashMap::<String, String>::new();
+  for a in accounts.iter() {
+    name_map.insert(a.uuid.clone(), a.alias.clone());
+  }
+  for pid in ["muse", "hark", "cue", "xiaodou", "dot", "openai_api"] {
+    name_map.insert(
+      format!("auto:{pid}"),
+      format!("智能切号 · {}", provider_display_name(pid)),
+    );
+  }
+  drop(accounts);
+
+  let mut hits: Vec<Value> = Vec::new();
+  let mut keys: Vec<String> = name_map.keys().cloned().collect();
+  keys.sort();
+  for key in keys {
+    let msgs = state.load_chat_history(&user.username, &key);
+    let target_name = name_map.get(&key).cloned().unwrap_or_else(|| key.clone());
+    for m in msgs.iter().rev() {
+      if m.content.to_lowercase().contains(&q) {
+        let snippet: String = m.content.replace('\n', " ").chars().take(90).collect();
+        hits.push(json!({
+          "targetType": "chat",
+          "targetId": key,
+          "targetName": target_name,
+          "role": m.role,
+          "snippet": snippet,
+          "createdAtMs": m.created_at_ms
+        }));
+        if hits.len() >= 60 {
+          break;
+        }
+      }
+    }
+  }
+
+  let groups = state.groups.read().await;
+  for g in groups.iter() {
+    if user.role != UserRole::Admin && g.owner != user.username {
+      continue;
+    }
+    for m in g.messages.iter().rev() {
+      if m.content.to_lowercase().contains(&q) {
+        let snippet: String = m.content.replace('\n', " ").chars().take(90).collect();
+        hits.push(json!({
+          "targetType": "group",
+          "targetId": g.id,
+          "targetName": g.name,
+          "role": m.role,
+          "snippet": snippet,
+          "createdAtMs": m.created_at_ms
+        }));
+        if hits.len() >= 80 {
+          break;
+        }
+      }
+    }
+  }
+  drop(groups);
+
+  hits.sort_by(|a, b| {
+    let ta = a.get("createdAtMs").and_then(|v| v.as_u64()).unwrap_or(0);
+    let tb = b.get("createdAtMs").and_then(|v| v.as_u64()).unwrap_or(0);
+    tb.cmp(&ta)
+  });
+  hits.truncate(40);
+  Json(json!({ "hits": hits })).into_response()
 }
 
 async fn get_chat_history(
@@ -224,6 +341,32 @@ async fn clear_chat_history(
 
 // ==================== CORE PROTOCOL EXECUTION ====================
 
+enum TurnOutcome {
+  Reply(String, Vec<GroupMediaAttachment>),
+  Approval {
+    partial_text: String,
+    approval: DirectApprovalRequest,
+  },
+}
+
+fn outcome_to_turn(
+  outcome: ProtocolOutcome<crate::protocol_client::ProtocolReply>,
+) -> Result<TurnOutcome, String> {
+  match outcome {
+    ProtocolOutcome::Ok(r) => Ok(TurnOutcome::Reply(r.text, r.media)),
+    ProtocolOutcome::NeedsAuth(m) => Err(format!("登录态已过期或未配置: {m}")),
+    ProtocolOutcome::FallbackWebView(m) => Err(format!("协议调用受限或异常: {m}")),
+    ProtocolOutcome::NeedsApproval {
+      partial_text,
+      approval,
+      ..
+    } => Ok(TurnOutcome::Approval {
+      partial_text,
+      approval,
+    }),
+  }
+}
+
 async fn run_account_turn(
   state: &AppState,
   account: &WebAccount,
@@ -233,6 +376,34 @@ async fn run_account_turn(
   clear_context: bool,
   progress_tx: mpsc::UnboundedSender<String>,
 ) -> Result<(String, Vec<crate::storage::GroupMediaAttachment>), String> {
+  match run_account_turn_detailed(
+    state,
+    account,
+    prompt,
+    system_prompt_override,
+    attachments,
+    clear_context,
+    progress_tx,
+  )
+  .await?
+  {
+    TurnOutcome::Reply(t, m) => Ok((t, m)),
+    TurnOutcome::Approval { approval, .. } => Err(format!(
+      "触发高危操作审批拦截: {}",
+      approval.display_hint.as_deref().unwrap_or(&approval.summary)
+    )),
+  }
+}
+
+async fn run_account_turn_detailed(
+  state: &AppState,
+  account: &WebAccount,
+  prompt: &str,
+  system_prompt_override: Option<&str>,
+  attachments: &[DirectUploadAttachment],
+  clear_context: bool,
+  progress_tx: mpsc::UnboundedSender<String>,
+) -> Result<TurnOutcome, String> {
   let proxy_url = state.effective_proxy_url(account).await;
   let auto_approve_enabled = state.settings.read().await.auto_approve_safe_tools;
 
@@ -271,7 +442,7 @@ async fn run_account_turn(
         Some(&auto),
       )
       .await;
-      outcome_to_result(outcome)
+      outcome_to_turn(outcome)
     }
     "hark" => {
       let outcome = crate::protocol_hark::send_and_poll_reply(
@@ -284,7 +455,7 @@ async fn run_account_turn(
         Some(progress_tx),
       )
       .await;
-      outcome_to_result(outcome)
+      outcome_to_turn(outcome)
     }
     "cue" => {
       let outcome = crate::protocol_cue::send_and_stream_reply_with_meta(
@@ -298,12 +469,17 @@ async fn run_account_turn(
       )
       .await;
       match outcome {
-        ProtocolOutcome::Ok(res) => Ok((res.reply.text, res.reply.media)),
+        ProtocolOutcome::Ok(res) => Ok(TurnOutcome::Reply(res.reply.text, res.reply.media)),
         ProtocolOutcome::NeedsAuth(m) => Err(format!("需要重新登录: {m}")),
         ProtocolOutcome::FallbackWebView(m) => Err(format!("协议调用失败: {m}")),
-        ProtocolOutcome::NeedsApproval { approval, .. } => {
-          Err(format!("需要审批确认: {}", approval.display_hint.as_deref().unwrap_or("高危操作")))
-        }
+        ProtocolOutcome::NeedsApproval {
+          partial_text,
+          approval,
+          ..
+        } => Ok(TurnOutcome::Approval {
+          partial_text,
+          approval,
+        }),
       }
     }
     "dot" => {
@@ -327,7 +503,7 @@ async fn run_account_turn(
         )
         .await
       };
-      outcome_to_result(outcome)
+      outcome_to_turn(outcome)
     }
     "xiaodou" => {
       let outcome = crate::protocol_xiaodou::send_and_stream_reply(
@@ -338,7 +514,7 @@ async fn run_account_turn(
         Some(progress_tx),
       )
       .await;
-      outcome_to_result(outcome)
+      outcome_to_turn(outcome)
     }
     "openai_api" => {
       let sys = system_prompt_override
@@ -367,7 +543,7 @@ async fn run_account_turn(
         },
       )
       .await?;
-      Ok((reply, vec![]))
+      Ok(TurnOutcome::Reply(reply, vec![]))
     }
     other => Err(format!("不支持的协议渠道: {other}")),
   }
@@ -562,7 +738,7 @@ async fn chat_send_sse(
     yield Ok::<Event, Infallible>(Event::default().event("meta").data(meta.to_string()));
 
     let handle = tokio::spawn(async move {
-      run_account_turn(&state_clone, &acct_clone, &prompt, None, &attachments_clone, clear_ctx, tx).await
+      run_account_turn_detailed(&state_clone, &acct_clone, &prompt, None, &attachments_clone, clear_ctx, tx).await
     });
 
     let mut last_sent = String::new();
@@ -575,7 +751,7 @@ async fn chat_send_sse(
     }
 
     match handle.await {
-      Ok(Ok((final_text, media))) => {
+      Ok(Ok(TurnOutcome::Reply(final_text, media))) => {
         let saved_notes = maybe_apply_ai_note_appends(&state, &username_clone, &final_text).await;
         if !saved_notes.is_empty() {
           yield Ok(Event::default().event("note_saved").data(json!({ "titles": saved_notes }).to_string()));
@@ -595,11 +771,132 @@ async fn chat_send_sse(
         let _ = state.save_chat_history(&username_clone, &history_key, &h);
         yield Ok(Event::default().event("done").data(serde_json::to_string(&msg).unwrap_or_default()));
       }
+      Ok(Ok(TurnOutcome::Approval { partial_text, approval })) => {
+        let payload = json!({
+          "accountUuid": account.uuid,
+          "historyKey": history_key,
+          "partialText": partial_text,
+          "approval": approval
+        });
+        yield Ok(Event::default().event("approval").data(payload.to_string()));
+      }
       Ok(Err(err_msg)) => {
         yield Ok(Event::default().event("error").data(json!({ "error": err_msg }).to_string()));
       }
       Err(e) => {
         yield Ok(Event::default().event("error").data(json!({ "error": format!("任务执行异常: {e}") }).to_string()));
+      }
+    }
+  };
+
+  Sse::new(sse_stream)
+    .keep_alive(KeepAlive::default())
+    .into_response()
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ChatApprovalReq {
+  account_uuid: String,
+  history_key: String,
+  approval: DirectApprovalRequest,
+  decision: String,
+}
+
+async fn chat_approval_sse(
+  State(state): State<AppState>,
+  headers: HeaderMap,
+  Json(req): Json<ChatApprovalReq>,
+) -> Response {
+  let user = match require_user(&state, &headers).await {
+    Ok(u) => u,
+    Err(r) => return r,
+  };
+  let account = {
+    let accounts = state.accounts.read().await;
+    accounts
+      .iter()
+      .find(|a| a.uuid == req.account_uuid && a.enabled)
+      .cloned()
+  };
+  let Some(account) = account else {
+    return json_err(StatusCode::NOT_FOUND, "目标账号不存在或已禁用");
+  };
+
+  let (tx, mut rx) = mpsc::unbounded_channel::<String>();
+  let state_clone = state.clone();
+  let acct_clone = account.clone();
+  let username_clone = user.username.clone();
+  let history_key = req.history_key.clone();
+  let approval = req.approval;
+  let decision = req.decision;
+
+  let sse_stream = stream! {
+    let handle = tokio::spawn(async move {
+      let proxy_url = state_clone.effective_proxy_url(&acct_clone).await;
+      let outcome = match acct_clone.provider_id.as_str() {
+        "muse" => crate::protocol_muse::resolve_approval_and_resume(
+          proxy_url.as_ref(),
+          &acct_clone.cookie_header,
+          &approval.approval_id,
+          &decision,
+          approval.message_revision,
+          approval.allow_always_scope.as_deref(),
+          Some(tx),
+        ).await,
+        "hark" => crate::protocol_hark::resolve_approval_and_resume(
+          proxy_url.as_ref(),
+          &acct_clone.cookie_header,
+          approval.conversation_id.as_deref().unwrap_or(""),
+          approval.dispatch_id.as_deref().unwrap_or(""),
+          &approval.approval_id,
+          &decision,
+          Some(tx),
+        ).await,
+        other => ProtocolOutcome::FallbackWebView(format!("渠道 {other} 暂不支持原地审批")),
+      };
+      outcome_to_turn(outcome)
+    });
+
+    let mut last_sent = String::new();
+    while let Some(chunk) = rx.recv().await {
+      if chunk != last_sent {
+        last_sent = chunk.clone();
+        yield Ok::<Event, Infallible>(Event::default().event("delta").data(json!({ "text": chunk }).to_string()));
+      }
+    }
+
+    match handle.await {
+      Ok(Ok(TurnOutcome::Reply(final_text, media))) => {
+        let mut h = state.load_chat_history(&username_clone, &history_key);
+        let msg = ChatMessage {
+          id: Uuid::new_v4().to_string(),
+          role: "assistant".to_string(),
+          content: final_text,
+          sender_name: Some(account.alias.clone()),
+          provider_id: Some(account.provider_id.clone()),
+          account_uuid: Some(account.uuid.clone()),
+          media,
+          created_at_ms: now_ms(),
+        };
+        h.push(msg.clone());
+        let _ = state.save_chat_history(&username_clone, &history_key, &h);
+        yield Ok(Event::default().event("done").data(serde_json::to_string(&msg).unwrap_or_default()));
+      }
+      Ok(Ok(TurnOutcome::Approval { partial_text, approval })) => {
+        let payload = json!({
+          "accountUuid": account.uuid,
+          "historyKey": history_key,
+          "partialText": partial_text,
+          "approval": approval
+        });
+        yield Ok(Event::default().event("approval").data(payload.to_string()));
+      }
+      Ok(Err(err_msg)) => {
+        yield Ok(Event::default().event("error").data(json!({ "error": err_msg }).to_string()));
+      }
+      Err(e) => {
+        yield Ok(Event::default().event("error").data(json!({ "error": format!("审批执行异常: {e}") }).to_string()));
       }
     }
   };
@@ -1685,6 +1982,90 @@ async fn admin_refresh_account(
     Ok(view) => Json(json!({ "ok": true, "account": view })).into_response(),
     Err(e) => json_err(StatusCode::BAD_REQUEST, e),
   }
+}
+
+async fn admin_check_proxies(State(state): State<AppState>, headers: HeaderMap) -> Response {
+  if let Err(r) = require_admin(&state, &headers).await {
+    return r;
+  }
+  let accounts = state.accounts.read().await.clone();
+  let mut tasks = Vec::new();
+  for a in accounts {
+    let st = state.clone();
+    tasks.push(tokio::spawn(async move {
+      let proxy_url = st.effective_proxy_url(&a).await;
+      let proxy_label = proxy_url
+        .as_ref()
+        .map(|u| u.as_str().to_string())
+        .unwrap_or_else(|| "直连".to_string());
+      let started = std::time::Instant::now();
+      let res = match crate::protocol_client::build_protocol_http_client(proxy_url.as_ref(), 6) {
+        Ok(client) => client.get("https://www.gstatic.com/generate_204").send().await.map_err(|e| e.to_string()),
+        Err(e) => Err(e),
+      };
+      let latency_ms = started.elapsed().as_millis() as u64;
+      match res {
+        Ok(resp) if resp.status().as_u16() < 400 => json!({
+          "uuid": a.uuid,
+          "ok": true,
+          "latencyMs": latency_ms,
+          "proxyUsed": proxy_label
+        }),
+        Ok(resp) => json!({
+          "uuid": a.uuid,
+          "ok": false,
+          "latencyMs": latency_ms,
+          "proxyUsed": proxy_label,
+          "error": format!("HTTP {}", resp.status().as_u16())
+        }),
+        Err(e) => json!({
+          "uuid": a.uuid,
+          "ok": false,
+          "latencyMs": latency_ms,
+          "proxyUsed": proxy_label,
+          "error": e.chars().take(60).collect::<String>()
+        }),
+      }
+    }));
+  }
+  let mut results = Vec::new();
+  for t in tasks {
+    if let Ok(v) = t.await {
+      results.push(v);
+    }
+  }
+  Json(json!({ "ok": true, "results": results })).into_response()
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ReorderAccountsReq {
+  uuids: Vec<String>,
+}
+
+async fn admin_reorder_accounts(
+  State(state): State<AppState>,
+  headers: HeaderMap,
+  Json(req): Json<ReorderAccountsReq>,
+) -> Response {
+  if let Err(r) = require_admin(&state, &headers).await {
+    return r;
+  }
+  {
+    let mut accounts = state.accounts.write().await;
+    let mut reordered = Vec::with_capacity(accounts.len());
+    for id in &req.uuids {
+      if let Some(pos) = accounts.iter().position(|a| a.uuid == *id) {
+        reordered.push(accounts.remove(pos));
+      }
+    }
+    reordered.append(&mut accounts);
+    *accounts = reordered;
+  }
+  if let Err(e) = state.save_accounts().await {
+    return json_err(StatusCode::INTERNAL_SERVER_ERROR, e);
+  }
+  Json(json!({ "ok": true })).into_response()
 }
 
 async fn admin_refresh_all_accounts(State(state): State<AppState>, headers: HeaderMap) -> Response {
