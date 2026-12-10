@@ -41,6 +41,13 @@ interface AdminAccount extends PublicAccount {
   proxyUrl?: string;
   timezone?: string;
   email?: string;
+  quotaDetail?: {
+    planLabel?: string;
+    planValue?: string;
+    planSubtext?: string;
+    extraLabel?: string;
+    extraValue?: string;
+  };
   lastError?: string;
   lastCheckedMs: number;
 }
@@ -90,6 +97,14 @@ interface WebNote {
   updatedAtMs: number;
 }
 
+interface GroupPromptTemplates {
+  parallelHint: string;
+  reviewHint: string;
+  a2aHint: string;
+  commanderPlanHint: string;
+  commanderSynthHint: string;
+}
+
 interface WebSettings {
   siteTitle: string;
   defaultProxyUrl?: string;
@@ -101,6 +116,7 @@ interface WebSettings {
   botWebhookSecret: string;
   botDefaultProvider: string;
   botWhitelist: string[];
+  groupPrompts?: GroupPromptTemplates;
 }
 
 interface StandaloneUser {
@@ -157,6 +173,7 @@ const IC = {
   down: `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>`,
   wifi: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M1.42 9a16 16 0 0 1 21.16 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><line x1="12" y1="20" x2="12.01" y2="20"/></svg>`,
   stop: `<svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><rect x="5" y="5" width="14" height="14" rx="2.5"/></svg>`,
+  compress: `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 14 10 14 10 20"/><polyline points="20 10 14 10 14 4"/><line x1="14" y1="10" x2="21" y2="3"/><line x1="3" y1="21" x2="10" y2="14"/></svg>`,
   webhook: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg>`,
 };
 
@@ -199,6 +216,8 @@ const state = {
   groups: [] as WebGroup[],
   notes: [] as WebNote[],
   settings: null as WebSettings | null,
+  defaultGroupPrompts: null as GroupPromptTemplates | null,
+  compressingKey: '' as string,
   users: [] as StandaloneUser[],
   activeChatKey: '' as string,
   chatCache: {} as Record<string, ChatMessage[]>,
@@ -383,11 +402,12 @@ async function refreshAllData() {
   if (state.me?.role === 'admin') {
     const [aa, st, us] = await Promise.all([
       api<{ accounts: AdminAccount[] }>('/api/admin/accounts'),
-      api<{ settings: WebSettings }>('/api/admin/settings'),
+      api<{ settings: WebSettings; defaultGroupPrompts?: GroupPromptTemplates }>('/api/admin/settings'),
       api<{ users: StandaloneUser[] }>('/api/admin/users'),
     ]);
     state.adminAccounts = aa.accounts || [];
     state.settings = st.settings;
+    if (st.defaultGroupPrompts) state.defaultGroupPrompts = st.defaultGroupPrompts;
     state.users = us.users || [];
   }
 
@@ -796,44 +816,51 @@ function renderListPanel(isAdmin: boolean): string {
       const list = state.accounts.filter(a => a.providerId === p.id && (!q || a.alias.toLowerCase().includes(q) || p.name.toLowerCase().includes(q)));
       if (list.length === 0) return '';
       const autoKey = `auto:${p.id}`;
+      const pVis = providerVisual(p.id);
       return `
-        <div class="group-label"><span>${esc(p.name)}</span><span>${list.length} 号</span></div>
-        ${list.length > 1 ? `
-          <div class="list-item ${state.activeChatKey === autoKey ? 'active' : ''}" data-chat-key="${esc(autoKey)}">
-            <div class="item-top">
-              <div class="item-name-wrap"><span class="status-dot online"></span><span class="item-name">智能选号（最高额度）</span></div>
-              <span class="item-badge">${IC.bolt}自动</span>
-            </div>
+        <div class="provider-section">
+          <div class="group-label">
+            <span class="group-label-left"><span class="prov-mini-dot" style="background:${pVis.color}"></span>${esc(p.name)}</span>
+            <span class="group-count-pill">${list.length} 号</span>
           </div>
-        ` : ''}
-        ${list.map(a => {
-          const pct = typeof a.quotaPercent === 'number' ? Math.max(0, Math.min(100, a.quotaPercent)) : null;
-          const fillCls = pct === null ? '' : pct < 20 ? 'low' : pct < 50 ? 'warn' : '';
-          const prev = state.chatPreviews[a.uuid];
-          const unread = state.unreadCounts[a.uuid] || 0;
-          const isStr = state.streamingKeys.has(a.uuid);
-          return `
-            <div class="list-item ${state.activeChatKey === a.uuid ? 'active' : ''}" data-chat-key="${esc(a.uuid)}">
+          ${list.length > 1 ? `
+            <div class="list-item ${state.activeChatKey === autoKey ? 'active' : ''}" data-chat-key="${esc(autoKey)}">
               <div class="item-top">
-                <div class="item-name-wrap">
-                  <span class="status-dot ${isStr ? 'streaming' : esc(a.onlineStatus)}"></span>
-                  <span class="item-name">${esc(a.alias)}</span>
-                </div>
-                <div style="display:flex;align-items:center;gap:5px;flex-shrink:0">
-                  ${prev?.atMs ? `<span class="item-time">${esc(formatShortTime(prev.atMs))}</span>` : `<span class="item-badge">${esc(a.model || p.badge)}</span>`}
-                  ${unread > 0 ? `<span class="unread-badge">${unread > 99 ? '99+' : unread}</span>` : ''}
-                </div>
+                <div class="item-name-wrap"><span class="status-dot online"></span><span class="item-name">智能选号（最高额度）</span></div>
+                <span class="item-badge">${IC.bolt}自动</span>
               </div>
-              ${prev?.text ? `<div class="item-preview">${isStr ? '<span style="color:var(--accent)">回复中…</span> ' : ''}${esc(prev.text)}</div>` : (isStr ? `<div class="item-preview" style="color:var(--accent)">正在回复…</div>` : '')}
-              ${pct !== null || a.quotaText ? `
-                <div class="quota-row">
-                  <div class="quota-track"><div class="quota-fill ${fillCls}" style="width:${pct ?? 100}%"></div></div>
-                  <span class="quota-text">${esc(a.quotaText || (pct !== null ? `${Math.round(pct)}%` : ''))}</span>
-                </div>
-              ` : ''}
             </div>
-          `;
-        }).join('')}
+          ` : ''}
+          ${list.map(a => {
+            const pct = typeof a.quotaPercent === 'number' ? Math.max(0, Math.min(100, a.quotaPercent)) : null;
+            const fillCls = pct === null ? '' : pct < 20 ? 'low' : pct < 50 ? 'warn' : '';
+            const prev = state.chatPreviews[a.uuid];
+            const unread = state.unreadCounts[a.uuid] || 0;
+            const isStr = state.streamingKeys.has(a.uuid);
+            return `
+              <div class="list-item ${state.activeChatKey === a.uuid ? 'active' : ''}" data-chat-key="${esc(a.uuid)}">
+                <div class="item-top">
+                  <div class="item-name-wrap">
+                    <span class="status-dot ${isStr ? 'streaming' : esc(a.onlineStatus)}"></span>
+                    <span class="item-name">${esc(a.alias)}</span>
+                    <span class="item-badge item-badge-inline">${esc(a.model || p.badge)}</span>
+                  </div>
+                  <div style="display:flex;align-items:center;gap:5px;flex-shrink:0">
+                    ${prev?.atMs ? `<span class="item-time">${esc(formatShortTime(prev.atMs))}</span>` : ''}
+                    ${unread > 0 ? `<span class="unread-badge">${unread > 99 ? '99+' : unread}</span>` : ''}
+                  </div>
+                </div>
+                ${prev?.text ? `<div class="item-preview">${isStr ? '<span style="color:var(--accent)">回复中…</span> ' : ''}${esc(prev.text)}</div>` : (isStr ? `<div class="item-preview" style="color:var(--accent)">正在回复…</div>` : '')}
+                ${pct !== null || a.quotaText ? `
+                  <div class="quota-row">
+                    ${pct !== null ? `<div class="quota-track"><div class="quota-fill ${fillCls}" style="width:${pct}%"></div></div>` : ''}
+                    <span class="quota-text">${esc(a.quotaText || (pct !== null ? `剩余 ${Math.round(pct)}%` : ''))}</span>
+                  </div>
+                ` : ''}
+              </div>
+            `;
+          }).join('')}
+        </div>
       `;
     }).join('');
 
@@ -967,6 +994,36 @@ function renderPendingAttachmentsBar(): string {
   `;
 }
 
+function getUncompressedStats(msgs: ChatMessage[]): { count: number; chars: number } {
+  let start = 0;
+  for (let i = msgs.length - 1; i >= 0; i--) {
+    if (msgs[i].role === 'system') { start = i + 1; break; }
+  }
+  let count = 0;
+  let chars = 0;
+  for (let i = start; i < msgs.length; i++) {
+    if (msgs[i].role === 'user' || msgs[i].role === 'assistant') {
+      count++;
+      chars += (msgs[i].content || '').length;
+    }
+  }
+  return { count, chars };
+}
+
+function renderSystemMessage(m: ChatMessage): string {
+  const txt = (m.content || '').trim();
+  if (txt.startsWith('[上下文压缩摘要]')) {
+    const body = txt.replace(/^\[上下文压缩摘要\]\s*/, '');
+    return `
+      <details class="compress-anchor-card">
+        <summary>${IC.compress}<span>上下文压缩摘要${m.senderName ? ' · ' + esc(m.senderName) : ''}</span></summary>
+        <div class="compress-anchor-body">${renderMarkdown(body)}</div>
+      </details>
+    `;
+  }
+  return `<div class="chat-time-divider"><span>${esc(txt)}</span></div>`;
+}
+
 function renderChatMain(themeIcon: string): string {
   const key = state.activeChatKey;
   const isAuto = key.startsWith('auto:');
@@ -977,6 +1034,9 @@ function renderChatMain(themeIcon: string): string {
   const dotCls = isAuto ? 'online' : (acct ? acct.onlineStatus : '');
   const msgs = getActiveChatMessages();
   const isStreamingHere = key ? state.streamingKeys.has(key) : false;
+  const isCompressingHere = key && state.compressingKey === key;
+  const uncomp = getUncompressedStats(msgs);
+  const suggestCompress = uncomp.count >= 14 || uncomp.chars >= 10000;
   const pendingApproval = key ? state.pendingApprovals[key] : null;
   const clearArmed = key ? !!state.nextClearContext[key] : false;
 
@@ -986,7 +1046,7 @@ function renderChatMain(themeIcon: string): string {
     if (m.createdAtMs) prevMs = m.createdAtMs;
     const divHtml = showDiv ? `<div class="chat-time-divider"><span>${esc(formatShortTime(m.createdAtMs))}</span></div>` : '';
     if (m.role === 'system') {
-      return `${divHtml}<div class="chat-time-divider"><span>${esc(m.content)}</span></div>`;
+      return `${divHtml}${renderSystemMessage(m)}`;
     }
     return `
       ${divHtml}
@@ -1032,6 +1092,7 @@ function renderChatMain(themeIcon: string): string {
       <div class="main-header-actions">
         <button class="btn sm mobile-only" id="openNotifyHeadBtn" title="提醒与提示音">${IC.bell}</button>
         <button class="btn sm mobile-only" id="toggleThemeHeadBtn" title="切换玻璃主题">${themeIcon}</button>
+        ${key && uncomp.count >= 2 ? `<button class="btn sm" id="compressChatBtn" title="将此前对话提炼为结构化压缩摘要（不删原记录）" ${isCompressingHere ? 'disabled' : ''}>${IC.compress}<span class="btn-text-m">${isCompressingHere ? '压缩中' : '压缩'}</span></button>` : ''}
         ${key ? `<button class="btn sm ${clearArmed ? 'primary' : ''}" id="newContextBtn" title="下一条消息开启全新对话上下文">${IC.sparkles}<span class="btn-text-m">${clearArmed ? '已就绪' : '新对话'}</span></button>` : ''}
         ${key ? `<button class="btn sm" id="clearChatBtn" title="清空本地记录">${IC.trash}<span class="btn-text-m">清空</span></button>` : ''}
       </div>
@@ -1052,6 +1113,7 @@ function renderChatMain(themeIcon: string): string {
       <div class="composer-chips">
         <label class="chip" style="cursor:pointer">${IC.clip}上传附件<input type="file" id="chatFileInput" multiple accept="image/*,.pdf,.txt,.md,.json,.csv,.py,.js,.ts" style="display:none" /></label>
         <button class="chip" id="openNotePickerBtn">${IC.note}引用笔记</button>
+        ${suggestCompress ? `<button class="chip" id="suggestCompressChatBtn" style="color:var(--amber);border-color:rgba(251,191,36,0.5)">${IC.compress}上下文较长 (${uncomp.count}条) · 一键压缩</button>` : ''}
         ${clearArmed ? `<span class="chip" style="color:var(--accent);border-color:var(--accent)">下条将开启新上下文</span>` : ''}
       </div>
       <div class="composer-box">
@@ -1091,13 +1153,16 @@ function renderGroupMain(themeIcon: string): string {
 
   const gKey = `group:${g.id}`;
   const isGroupStreaming = state.streamingKeys.has(gKey);
+  const isGroupCompressing = state.compressingKey === gKey;
+  const gUncomp = getUncompressedStats(g.messages);
+  const gSuggestCompress = gUncomp.count >= 14 || gUncomp.chars >= 10000;
   let prevGMs = 0;
   const gMsgsHtml = g.messages.map((m, idx) => {
     const showDiv = shouldShowTimeDivider(prevGMs, m.createdAtMs);
     if (m.createdAtMs) prevGMs = m.createdAtMs;
     const divHtml = showDiv ? `<div class="chat-time-divider"><span>${esc(formatShortTime(m.createdAtMs))}</span></div>` : '';
     if (m.role === 'system') {
-      return `${divHtml}<div class="chat-time-divider"><span>${esc(m.content)}</span></div>`;
+      return `${divHtml}${renderSystemMessage(m)}`;
     }
     return `
       ${divHtml}
@@ -1130,6 +1195,7 @@ function renderGroupMain(themeIcon: string): string {
           <option value="a2a" ${g.mode === 'a2a' ? 'selected' : ''}>接力</option>
           <option value="commander" ${g.mode === 'commander' ? 'selected' : ''}>指挥官</option>
         </select>
+        ${gUncomp.count >= 2 ? `<button class="btn sm" id="groupCompressBtn" title="将本群对话提炼为结构化压缩摘要" ${isGroupCompressing ? 'disabled' : ''}>${IC.compress}<span class="btn-text-m">${isGroupCompressing ? '压缩中' : '压缩'}</span></button>` : ''}
         <button class="btn sm" id="groupNewCtxBtn" title="开启新群聊上下文">${IC.sparkles}<span class="btn-text-m">新对话</span></button>
         <button class="btn sm" id="editGroupBtn" title="成员与人设">${IC.sliders}<span class="btn-text-m">人设</span></button>
         <button class="btn sm danger icon-only" id="deleteGroupBtn" title="删除群聊">${IC.trash}</button>
@@ -1145,6 +1211,7 @@ function renderGroupMain(themeIcon: string): string {
       <div class="composer-chips">
         <label class="chip" style="cursor:pointer">${IC.clip}附件<input type="file" id="chatFileInput" multiple accept="image/*,.pdf,.txt,.md,.json,.csv" style="display:none" /></label>
         <button class="chip" id="openNotePickerBtn">${IC.note}引用笔记</button>
+        ${gSuggestCompress ? `<button class="chip" id="suggestCompressGroupBtn" style="color:var(--amber);border-color:rgba(251,191,36,0.5)">${IC.compress}群上下文较长 (${gUncomp.count}条) · 一键压缩</button>` : ''}
         <button class="chip" data-insert-mention="@全体 ">@全体</button>
         ${memberChips}
       </div>
@@ -1257,9 +1324,10 @@ function renderAdminAccountsMain(themeIcon: string): string {
               <div class="pool-mid">
                 <div class="pool-meta-line">
                   <span>额度状态</span>
-                  <strong style="color:var(--text)">${esc(a.quotaText || (pct !== null ? `${Math.round(pct)}%` : '待刷新'))}</strong>
+                  <strong style="color:var(--text)">${esc(a.quotaText || (pct !== null ? `剩余 ${Math.round(pct)}%` : '待刷新'))}</strong>
                 </div>
                 ${pct !== null ? `<div class="quota-track" style="height:6px"><div class="quota-fill ${pct < 20 ? 'low' : pct < 50 ? 'warn' : ''}" style="width:${pct}%"></div></div>` : ''}
+                ${a.quotaDetail?.planValue ? `<div class="pool-meta-line"><span>${esc(a.quotaDetail.planLabel || '套餐')}</span><span>${esc(a.quotaDetail.planValue)}${a.quotaDetail.extraValue ? ' · ' + esc(a.quotaDetail.extraLabel || '赠送') + ' ' + esc(a.quotaDetail.extraValue) : ''}</span></div>` : ''}
                 ${a.providerId === 'openai_api' ? `<div class="pool-meta-line"><span>模型</span><span>${esc(a.model || '-')}</span></div>` : ''}
                 <div class="pool-meta-line">
                   <span>代理</span>
@@ -1351,9 +1419,24 @@ function renderAdminSettingsMain(themeIcon: string): string {
               </select>
             </div>
             <div class="field"><label>发送者白名单（逗号分隔，留空不限制）</label><input id="setBotWhitelist" value="${esc((s.botWhitelist || []).join(', '))}" placeholder="如：12345678, wxid_xxx" /></div>
-            <div><button class="btn primary" id="saveSettingsBtn">保存全部系统与通道设置</button></div>
           </div>
         </div>
+
+        <details class="section-card">
+          <summary style="cursor:pointer;display:flex;align-items:center;justify-content:space-between;list-style:none">
+            <h2 style="margin:0">${IC.group}群聊模式提示词模板（点击展开查看 / 微调）</h2>
+            <button class="btn sm" type="button" id="resetGroupPromptsBtn">恢复默认</button>
+          </summary>
+          <div class="form-grid" style="margin-top:12px">
+            <div class="field"><label>并行讨论指引词</label><textarea id="gpParallel" rows="2">${esc(s.groupPrompts?.parallelHint || state.defaultGroupPrompts?.parallelHint || '')}</textarea></div>
+            <div class="field"><label>评审流指引词（含末位收口）</label><textarea id="gpReview" rows="2">${esc(s.groupPrompts?.reviewHint || state.defaultGroupPrompts?.reviewHint || '')}</textarea></div>
+            <div class="field"><label>A2A 接力指引词（含末位收口）</label><textarea id="gpA2a" rows="2">${esc(s.groupPrompts?.a2aHint || state.defaultGroupPrompts?.a2aHint || '')}</textarea></div>
+            <div class="field"><label>指挥官拆解派活指引词</label><textarea id="gpCmdPlan" rows="2">${esc(s.groupPrompts?.commanderPlanHint || state.defaultGroupPrompts?.commanderPlanHint || '')}</textarea></div>
+            <div class="field"><label>指挥官最终汇总指引词</label><textarea id="gpCmdSynth" rows="2">${esc(s.groupPrompts?.commanderSynthHint || state.defaultGroupPrompts?.commanderSynthHint || '')}</textarea></div>
+          </div>
+        </details>
+
+        <div><button class="btn primary" id="saveSettingsBtn">保存全部系统与通道设置</button></div>
 
         <div class="section-card">
           <div style="display:flex;align-items:center;justify-content:space-between">
@@ -1829,6 +1912,27 @@ function bindWorkbenchEvents() {
     };
   });
 
+  const runChatCompress = async () => {
+    const key = state.activeChatKey;
+    if (!key || state.compressingKey) return;
+    state.compressingKey = key; render();
+    showToast('正在生成结构化上下文压缩摘要…');
+    try {
+      const accountUuid = key.startsWith('auto:') ? undefined : key;
+      const res = await api<{ message: ChatMessage }>('/api/chat/compress', {
+        method: 'POST', body: JSON.stringify({ historyKey: key, accountUuid }),
+      });
+      if (res.message) {
+        if (!state.chatCache[key]) state.chatCache[key] = [];
+        state.chatCache[key].push(res.message);
+      }
+      showToast('上下文已压缩（原记录已保留）');
+    } catch (e: any) { showToast(e.message); }
+    finally { state.compressingKey = ''; render(); scrollChatBottom(); }
+  };
+  document.getElementById('compressChatBtn')?.addEventListener('click', runChatCompress);
+  document.getElementById('suggestCompressChatBtn')?.addEventListener('click', runChatCompress);
+
   document.getElementById('newContextBtn')?.addEventListener('click', () => {
     const key = state.activeChatKey;
     if (!key) return;
@@ -1879,6 +1983,22 @@ function bindWorkbenchEvents() {
   const openNewGroup = () => { state.editingGroup = null; state.modal = 'group'; render(); };
   document.getElementById('newGroupBtn')?.addEventListener('click', openNewGroup);
   document.getElementById('emptyNewGroupBtn')?.addEventListener('click', openNewGroup);
+  const runGroupCompress = async () => {
+    const g = state.groups.find(x => x.id === state.activeGroupId);
+    if (!g || state.compressingKey) return;
+    const gKey = `group:${g.id}`;
+    state.compressingKey = gKey; render();
+    showToast('正在提炼群聊结构化压缩摘要…');
+    try {
+      const res = await api<{ message: ChatMessage }>(`/api/groups/${encodeURIComponent(g.id)}/compress`, { method: 'POST' });
+      if (res.message) g.messages.push(res.message);
+      showToast('群聊上下文已压缩（原记录已保留）');
+    } catch (e: any) { showToast(e.message); }
+    finally { state.compressingKey = ''; render(); scrollChatBottom(); }
+  };
+  document.getElementById('groupCompressBtn')?.addEventListener('click', runGroupCompress);
+  document.getElementById('suggestCompressGroupBtn')?.addEventListener('click', runGroupCompress);
+
   document.getElementById('groupNewCtxBtn')?.addEventListener('click', async () => {
     const g = state.groups.find(x => x.id === state.activeGroupId);
     if (!g) return;
@@ -2033,6 +2153,18 @@ function bindWorkbenchEvents() {
     };
   });
 
+  document.getElementById('resetGroupPromptsBtn')?.addEventListener('click', (e) => {
+    e.preventDefault(); e.stopPropagation();
+    const def = state.defaultGroupPrompts;
+    if (!def) return;
+    (document.getElementById('gpParallel') as HTMLTextAreaElement).value = def.parallelHint;
+    (document.getElementById('gpReview') as HTMLTextAreaElement).value = def.reviewHint;
+    (document.getElementById('gpA2a') as HTMLTextAreaElement).value = def.a2aHint;
+    (document.getElementById('gpCmdPlan') as HTMLTextAreaElement).value = def.commanderPlanHint;
+    (document.getElementById('gpCmdSynth') as HTMLTextAreaElement).value = def.commanderSynthHint;
+    showToast('已填充默认提示词，点击下方「保存全部设置」生效');
+  });
+
   document.getElementById('saveSettingsBtn')?.addEventListener('click', async () => {
     const wlRaw = (document.getElementById('setBotWhitelist') as HTMLInputElement).value;
     const payload: WebSettings = {
@@ -2046,6 +2178,13 @@ function bindWorkbenchEvents() {
       botWebhookSecret: (document.getElementById('setBotSecret') as HTMLInputElement).value.trim(),
       botDefaultProvider: (document.getElementById('setBotProvider') as HTMLSelectElement).value,
       botWhitelist: wlRaw.split(',').map(s => s.trim()).filter(Boolean),
+      groupPrompts: {
+        parallelHint: (document.getElementById('gpParallel') as HTMLTextAreaElement)?.value.trim() || '',
+        reviewHint: (document.getElementById('gpReview') as HTMLTextAreaElement)?.value.trim() || '',
+        a2aHint: (document.getElementById('gpA2a') as HTMLTextAreaElement)?.value.trim() || '',
+        commanderPlanHint: (document.getElementById('gpCmdPlan') as HTMLTextAreaElement)?.value.trim() || '',
+        commanderSynthHint: (document.getElementById('gpCmdSynth') as HTMLTextAreaElement)?.value.trim() || '',
+      },
     };
     await api('/api/admin/settings', { method: 'PUT', body: JSON.stringify(payload) });
     state.settings = payload; document.title = payload.siteTitle;

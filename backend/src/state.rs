@@ -183,6 +183,33 @@ impl From<&WebAccount> for AdminAccountView {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct GroupPromptTemplates {
+  #[serde(default)]
+  pub parallel_hint: String,
+  #[serde(default)]
+  pub review_hint: String,
+  #[serde(default)]
+  pub a2a_hint: String,
+  #[serde(default)]
+  pub commander_plan_hint: String,
+  #[serde(default)]
+  pub commander_synth_hint: String,
+}
+
+impl Default for GroupPromptTemplates {
+  fn default() -> Self {
+    Self {
+      parallel_hint: "请结合群聊背景和你的角色设定，独立给出清晰、直接、有价值的回复，避免客套废话。".to_string(),
+      review_hint: "请先审视前序成员的观点，指出潜在遗漏、风险或错误，再补充更优方案；若你是最后一位，请综合前序观点给出清晰收口结论。".to_string(),
+      a2a_hint: "请在承接前序成员产出成果的基础上继续向下一阶段推进，不要重复已完成内容；若你是最后一位，请整合产出最终交付结果。".to_string(),
+      commander_plan_hint: "作为指挥官，请把任务精准拆解为可并行的子任务，用 `@成员名: 具体任务` 逐行派发；若用户只是简单打招呼，请直接简短回复，不要派活。".to_string(),
+      commander_synth_hint: "作为指挥官，请结合群共享背景与各成员回传结果，去伪存真、明确标注失败或缺失项，输出结构化的最终交付结论。".to_string(),
+    }
+  }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct WebSettings {
   #[serde(default = "default_site_title")]
   pub site_title: String,
@@ -204,6 +231,8 @@ pub struct WebSettings {
   pub bot_default_provider: String,
   #[serde(default)]
   pub bot_whitelist: Vec<String>,
+  #[serde(default)]
+  pub group_prompts: GroupPromptTemplates,
 }
 
 fn default_quota_interval() -> u64 {
@@ -233,6 +262,7 @@ impl Default for WebSettings {
       bot_webhook_secret: String::new(),
       bot_default_provider: "dot".to_string(),
       bot_whitelist: vec![],
+      group_prompts: GroupPromptTemplates::default(),
     }
   }
 }

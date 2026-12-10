@@ -17,6 +17,8 @@ pub struct DirectUploadAttachment {
   pub data_base64: String,
   #[serde(default)]
   pub size: usize,
+  #[serde(default)]
+  pub local_path: Option<String>,
 }
 
 #[derive(Debug)]

@@ -5,8 +5,8 @@ use crate::auth::{
 use crate::protocol_client::{DirectUploadAttachment, ProtocolOutcome};
 use crate::protocol_dot::DotOAuthCredentials;
 use crate::state::{
-  provider_display_name, AdminAccountView, AppState, ChatMessage, PublicAccountView, WebAccount,
-  WebGroup, WebGroupMember, WebNote, WebSettings,
+  provider_display_name, AdminAccountView, AppState, ChatMessage, GroupPromptTemplates,
+  PublicAccountView, WebAccount, WebGroup, WebGroupMember, WebNote, WebSettings,
 };
 use crate::storage::{
   DirectApprovalRequest, ExternalAgentKind, ExternalAgentRecord, GroupMediaAttachment,
@@ -38,10 +38,12 @@ pub fn build_router(state: AppState) -> Router {
     .route("/api/chat/history/:target_id", get(get_chat_history).delete(clear_chat_history))
     .route("/api/chat/send", post(chat_send_sse))
     .route("/api/chat/approval", post(chat_approval_sse))
+    .route("/api/chat/compress", post(chat_compress_context))
     .route("/api/groups", get(list_groups).post(create_group))
     .route("/api/groups/:id", put(update_group).delete(delete_group))
     .route("/api/groups/:id/send", post(group_send_sse))
     .route("/api/groups/:id/new-context", post(group_new_context))
+    .route("/api/groups/:id/compress", post(group_compress_context))
     .route("/api/notes", get(list_notes).post(create_note))
     .route("/api/notes/:id", put(update_note).delete(delete_note))
     // Admin-only management endpoints (hard 403 for non-admin)
@@ -739,18 +741,24 @@ async fn chat_send_sse(
   let api_history: Vec<(String, String)> = if req.clear_context {
     vec![]
   } else {
-    let start_idx = history
-      .iter()
-      .rposition(|m| m.role == "system")
-      .map(|i| i + 1)
-      .unwrap_or(0);
+    let mut out = Vec::new();
+    let last_sys_idx = history.iter().rposition(|m| m.role == "system");
+    if let Some(si) = last_sys_idx {
+      let sys_txt = history[si].content.trim();
+      if sys_txt.starts_with("[上下文压缩摘要]") {
+        out.push(("user".to_string(), format!("以下是此前对话的结构化记忆摘要，请在此基础上继续：\n{sys_txt}")));
+        out.push(("assistant".to_string(), "明白，我已完整记住以上目标、硬约束与关键事实，请继续。".to_string()));
+      }
+    }
+    let start_idx = last_sys_idx.map(|i| i + 1).unwrap_or(0);
     let slice = &history[start_idx..];
     let skip = slice.len().saturating_sub(24);
-    slice[skip..]
-      .iter()
-      .filter(|m| m.role == "user" || m.role == "assistant")
-      .map(|m| (m.role.clone(), m.content.chars().take(4000).collect()))
-      .collect()
+    for m in &slice[skip..] {
+      if m.role == "user" || m.role == "assistant" {
+        out.push((m.role.clone(), m.content.chars().take(4000).collect()));
+      }
+    }
+    out
   };
   let user_msg = ChatMessage {
     id: Uuid::new_v4().to_string(),
@@ -1087,6 +1095,193 @@ struct GroupSendReq {
   attachments: Vec<DirectUploadAttachment>,
 }
 
+const COMPRESS_ANCHOR_PREFIX: &str = "[上下文压缩摘要]";
+
+fn build_structured_compress_prompt(transcript: &str) -> String {
+  format!(
+    "请把以下对话记录压缩成一份高密度、零失真的结构化记忆摘要，严格按以下 4 个标题输出（总字数控制在 500 字以内，严禁丢失端口号、路径、字段名、人名及明确禁止项）：\n\n\
+    【当前目标】\n- ...\n\n\
+    【已定共识与硬约束】\n- ...\n\n\
+    【关键事实与精确标识】\n- ...\n\n\
+    【尚未解决的问题】\n- ...\n\n\
+    --- 待压缩原始对话 ---\n{transcript}"
+  )
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ChatCompressReq {
+  history_key: String,
+  account_uuid: Option<String>,
+}
+
+async fn chat_compress_context(
+  State(state): State<AppState>,
+  headers: HeaderMap,
+  Json(req): Json<ChatCompressReq>,
+) -> Response {
+  let user = match require_user(&state, &headers).await {
+    Ok(u) => u,
+    Err(r) => return r,
+  };
+  let mut history = state.load_chat_history(&user.username, &req.history_key);
+  let last_sys = history.iter().rposition(|m| m.role == "system");
+  let start_idx = last_sys.map(|i| i + 1).unwrap_or(0);
+  let mut transcript_lines = Vec::new();
+  if let Some(si) = last_sys {
+    if history[si].content.trim().starts_with(COMPRESS_ANCHOR_PREFIX) {
+      transcript_lines.push(history[si].content.clone());
+    }
+  }
+  let mut msg_count = 0usize;
+  for m in &history[start_idx..] {
+    if m.role == "user" || m.role == "assistant" {
+      msg_count += 1;
+      let who = m.sender_name.as_deref().unwrap_or(if m.role == "user" { "用户" } else { "AI" });
+      let clip: String = m.content.trim().chars().take(900).collect();
+      transcript_lines.push(format!("{who}: {clip}"));
+    }
+  }
+  if msg_count < 2 {
+    return json_err(StatusCode::BAD_REQUEST, "当前未压缩对话不足 2 条，无需压缩");
+  }
+  let transcript: String = transcript_lines.join("\n").chars().take(14000).collect();
+
+  // Pick explicit account or first enabled online account
+  let target_acct = {
+    let accounts = state.accounts.read().await;
+    req
+      .account_uuid
+      .as_deref()
+      .and_then(|id| accounts.iter().find(|a| a.uuid == id && a.enabled).cloned())
+      .or_else(|| {
+        accounts
+          .iter()
+          .find(|a| a.uuid == req.history_key && a.enabled)
+          .cloned()
+      })
+      .or_else(|| {
+        accounts
+          .iter()
+          .find(|a| a.enabled && a.online_status == "online")
+          .cloned()
+      })
+      .or_else(|| accounts.iter().find(|a| a.enabled).cloned())
+  };
+  let Some(acct) = target_acct else {
+    return json_err(StatusCode::BAD_REQUEST, "没有可用账号执行压缩");
+  };
+
+  let (tx, _rx) = mpsc::unbounded_channel::<String>();
+  let prompt = build_structured_compress_prompt(&transcript);
+  let summary = match run_account_turn(&state, &acct, &prompt, None, &[], false, tx).await {
+    Ok((txt, _)) if !txt.trim().is_empty() => txt.trim().to_string(),
+    Ok(_) => return json_err(StatusCode::INTERNAL_SERVER_ERROR, "压缩摘要为空"),
+    Err(e) => return json_err(StatusCode::BAD_GATEWAY, format!("压缩失败: {e}")),
+  };
+
+  let anchor = ChatMessage {
+    id: Uuid::new_v4().to_string(),
+    role: "system".to_string(),
+    content: format!("{COMPRESS_ANCHOR_PREFIX}\n{summary}"),
+    sender_name: Some(format!("由 {} 提炼（压缩了 {} 条）", acct.alias, msg_count)),
+    provider_id: Some(acct.provider_id.clone()),
+    account_uuid: Some(acct.uuid.clone()),
+    media: vec![],
+    created_at_ms: now_ms(),
+  };
+  history.push(anchor.clone());
+  let _ = state.save_chat_history(&user.username, &req.history_key, &history);
+  Json(json!({ "ok": true, "message": anchor })).into_response()
+}
+
+async fn group_compress_context(
+  State(state): State<AppState>,
+  headers: HeaderMap,
+  Path(id): Path<String>,
+) -> Response {
+  let user = match require_user(&state, &headers).await {
+    Ok(u) => u,
+    Err(r) => return r,
+  };
+  let (group, summarizer) = {
+    let groups = state.groups.read().await;
+    let Some(g) = groups.iter().find(|g| g.id == id).cloned() else {
+      return json_err(StatusCode::NOT_FOUND, "群聊不存在");
+    };
+    if !user.role.is_admin() && g.owner != user.username {
+      return json_err(StatusCode::FORBIDDEN, "无权访问该群聊");
+    }
+    drop(groups);
+    let accounts = state.accounts.read().await;
+    let picked = g
+      .commander_uuid
+      .as_deref()
+      .and_then(|cid| accounts.iter().find(|a| a.uuid == cid && a.enabled).cloned())
+      .or_else(|| {
+        g.members.iter().find_map(|m| {
+          accounts
+            .iter()
+            .find(|a| a.uuid == m.account_uuid && a.enabled && a.online_status == "online")
+            .cloned()
+        })
+      })
+      .or_else(|| {
+        g.members
+          .iter()
+          .find_map(|m| accounts.iter().find(|a| a.uuid == m.account_uuid && a.enabled).cloned())
+      })
+      .or_else(|| accounts.iter().find(|a| a.enabled && a.online_status == "online").cloned());
+    (g, picked)
+  };
+  let Some(acct) = summarizer else {
+    return json_err(StatusCode::BAD_REQUEST, "群聊中没有可用账号执行压缩");
+  };
+
+  let last_sys = group.messages.iter().rposition(|m| m.role == "system");
+  let start_idx = last_sys.map(|i| i + 1).unwrap_or(0);
+  let mut transcript_lines = Vec::new();
+  if let Some(si) = last_sys {
+    if group.messages[si].content.trim().starts_with(COMPRESS_ANCHOR_PREFIX) {
+      transcript_lines.push(group.messages[si].content.clone());
+    }
+  }
+  let mut msg_count = 0usize;
+  for m in &group.messages[start_idx..] {
+    if m.role == "user" || m.role == "assistant" {
+      msg_count += 1;
+      let who = m.sender_name.as_deref().unwrap_or(if m.role == "user" { "用户" } else { "AI" });
+      let clip: String = m.content.trim().chars().take(700).collect();
+      transcript_lines.push(format!("{who}: {clip}"));
+    }
+  }
+  if msg_count < 2 {
+    return json_err(StatusCode::BAD_REQUEST, "当前未压缩群消息不足 2 条，无需压缩");
+  }
+  let transcript: String = transcript_lines.join("\n").chars().take(14000).collect();
+
+  let (tx, _rx) = mpsc::unbounded_channel::<String>();
+  let prompt = build_structured_compress_prompt(&transcript);
+  let summary = match run_account_turn(&state, &acct, &prompt, None, &[], false, tx).await {
+    Ok((txt, _)) if !txt.trim().is_empty() => txt.trim().to_string(),
+    Ok(_) => return json_err(StatusCode::INTERNAL_SERVER_ERROR, "压缩摘要为空"),
+    Err(e) => return json_err(StatusCode::BAD_GATEWAY, format!("压缩失败: {e}")),
+  };
+
+  let anchor = ChatMessage {
+    id: Uuid::new_v4().to_string(),
+    role: "system".to_string(),
+    content: format!("{COMPRESS_ANCHOR_PREFIX}\n{summary}"),
+    sender_name: Some(format!("由 {} 提炼（压缩了 {} 条群消息）", acct.alias, msg_count)),
+    provider_id: Some(acct.provider_id.clone()),
+    account_uuid: Some(acct.uuid.clone()),
+    media: vec![],
+    created_at_ms: now_ms(),
+  };
+  append_group_msg(&state, &id, anchor.clone()).await;
+  Json(json!({ "ok": true, "message": anchor })).into_response()
+}
+
 async fn group_new_context(
   State(state): State<AppState>,
   headers: HeaderMap,
@@ -1151,14 +1346,17 @@ fn build_group_context_pack(
   if !group.shared_context.trim().is_empty() {
     out.push_str(&format!("\n[群共享背景]\n{}\n", group.shared_context.trim()));
   }
-  // Recent group history after last system reset marker (excluding the current user message at the very end)
+  // Recent group history after last system reset/compression marker (excluding the current user message at the very end)
   let prior_len = group.messages.len().saturating_sub(1);
   let prior = &group.messages[..prior_len];
-  let start_idx = prior
-    .iter()
-    .rposition(|m| m.role == "system")
-    .map(|i| i + 1)
-    .unwrap_or(0);
+  let last_sys_idx = prior.iter().rposition(|m| m.role == "system");
+  if let Some(si) = last_sys_idx {
+    let sys_txt = prior[si].content.trim();
+    if sys_txt.starts_with(COMPRESS_ANCHOR_PREFIX) {
+      out.push_str(&format!("\n[本群此前讨论压缩摘要]\n{sys_txt}\n"));
+    }
+  }
+  let start_idx = last_sys_idx.map(|i| i + 1).unwrap_or(0);
   let slice = &prior[start_idx..];
   let take_from = slice.len().saturating_sub(8);
   let recent: Vec<String> = slice[take_from..]
@@ -1266,6 +1464,16 @@ async fn group_send_sse(
   let commander_uuid_cfg = group.commander_uuid.clone();
   let req_attachments = req.attachments;
   let owner_username = user.username.clone();
+  let gp = state.settings.read().await.group_prompts.clone();
+  let gp_def = GroupPromptTemplates::default();
+  let pick_hint = |custom: &str, def: &str| -> String {
+    if custom.trim().is_empty() { def.to_string() } else { custom.trim().to_string() }
+  };
+  let parallel_hint = pick_hint(&gp.parallel_hint, &gp_def.parallel_hint);
+  let review_hint = pick_hint(&gp.review_hint, &gp_def.review_hint);
+  let a2a_hint = pick_hint(&gp.a2a_hint, &gp_def.a2a_hint);
+  let cmd_plan_hint = pick_hint(&gp.commander_plan_hint, &gp_def.commander_plan_hint);
+  let cmd_synth_hint = pick_hint(&gp.commander_synth_hint, &gp_def.commander_synth_hint);
 
   let sse_stream = stream! {
     let mut collected_replies: Vec<(String, String)> = Vec::new();
@@ -1305,7 +1513,7 @@ async fn group_send_sse(
 
       let cmd_ctx = build_group_context_pack(&group, &member_accounts, &cmd_acct, &cmd_member);
       let plan_prompt = format!(
-        "{cmd_ctx}{}",
+        "{cmd_ctx}[指挥官拆解要求]\n{cmd_plan_hint}\n\n{}",
         build_commander_system_instruction(1, 2, &prompt, &orch_workers, is_cmd_hark)
       );
 
@@ -1478,9 +1686,9 @@ async fn group_send_sse(
         }
         let synth_body = build_commander_synthesis_instruction(round, 2, &prompt, &res_list, is_cmd_hark);
         let synth_prompt = if shared_ctx.trim().is_empty() {
-          synth_body
+          format!("[指挥官汇总要求]\n{cmd_synth_hint}\n\n{synth_body}")
         } else {
-          format!("[群共享背景]\n{}\n\n{synth_body}", shared_ctx.trim())
+          format!("[群共享背景]\n{}\n\n[指挥官汇总要求]\n{cmd_synth_hint}\n\n{synth_body}", shared_ctx.trim())
         };
         let synth_key = format!("cmd_synth_{}_r{}", cmd_acct.uuid, round);
         let synth_alias = format!("{}（指挥官汇总）", cmd_acct.alias);
@@ -1543,12 +1751,13 @@ async fn group_send_sse(
       let total_n = mentioned.len();
       for (idx, (member, acct)) in mentioned.into_iter().enumerate() {
         let mut full_prompt = build_group_context_pack(&group, &member_accounts, &acct, &member);
+        let mode_hint = if mode == "review" { &review_hint } else { &a2a_hint };
         let pos_hint = if total_n > 1 && idx + 1 == total_n {
-          format!("[本轮发言顺序] 你是第 {}/{total_n} 位（最后一位），请在回应的基础上综合前序成员观点给出清晰收口结论。\n\n", idx + 1)
+          format!("[本轮协作模式指引]\n{mode_hint}\n[本轮发言顺序] 你是第 {}/{total_n} 位（最后一位），请综合前序观点给出清晰收口结论。\n\n", idx + 1)
         } else if total_n > 1 {
-          format!("[本轮发言顺序] 你是第 {}/{total_n} 位发言。\n\n", idx + 1)
+          format!("[本轮协作模式指引]\n{mode_hint}\n[本轮发言顺序] 你是第 {}/{total_n} 位发言。\n\n", idx + 1)
         } else {
-          String::new()
+          format!("[本轮协作模式指引]\n{mode_hint}\n\n")
         };
         full_prompt.push_str(&pos_hint);
         full_prompt.push_str(&format!("[当前用户发言]\n{}\n", prompt));
@@ -1630,7 +1839,7 @@ async fn group_send_sse(
       let mut handles = Vec::new();
       for (member, acct) in mentioned {
         let mut full_prompt = build_group_context_pack(&group, &member_accounts, &acct, &member);
-        full_prompt.push_str(&format!("[当前用户发言]\n{}", prompt));
+        full_prompt.push_str(&format!("[本轮协作模式指引]\n{parallel_hint}\n\n[当前用户发言]\n{}", prompt));
 
         let _ = ev_tx.send(("member_start".to_string(), json!({
           "accountUuid": acct.uuid,
@@ -2042,6 +2251,19 @@ async fn admin_delete_account(
   Json(json!({ "ok": true })).into_response()
 }
 
+fn used_to_remaining(used_pct: Option<u8>, quota_text: Option<&str>) -> Option<f64> {
+  if let Some(u) = used_pct {
+    return Some((100.0 - (u as f64)).clamp(0.0, 100.0));
+  }
+  if let Some(qt) = quota_text {
+    let t = qt.trim();
+    if t == "剩余 0" || t == "剩余0" || t.ends_with("剩余 0") {
+      return Some(0.0);
+    }
+  }
+  None
+}
+
 async fn refresh_single_account(state: &AppState, uuid: &str) -> Result<AdminAccountView, String> {
   let acct = {
     let accounts = state.accounts.read().await;
@@ -2055,40 +2277,28 @@ async fn refresh_single_account(state: &AppState, uuid: &str) -> Result<AdminAcc
 
   let (status, err, email, q_text, q_pct, q_detail) = match acct.provider_id.as_str() {
     "muse" => match crate::protocol_muse::fetch_account_status(proxy_url.as_ref(), &acct.cookie_header).await {
-      ProtocolOutcome::Ok(s) => (
-        "online",
-        None,
-        None,
-        s.quota_text,
-        s.quota_percent.map(|p| p as f64),
-        s.quota_detail,
-      ),
+      ProtocolOutcome::Ok(s) => {
+        let rem = used_to_remaining(s.quota_percent, s.quota_text.as_deref());
+        ("online", None, None, s.quota_text, rem, s.quota_detail)
+      }
       ProtocolOutcome::NeedsAuth(m) => ("needs_auth", Some(m), None, None, None, None),
       ProtocolOutcome::FallbackWebView(m) => ("error", Some(m), None, None, None, None),
       ProtocolOutcome::NeedsApproval { .. } => ("online", None, None, None, None, None),
     },
     "hark" => match crate::protocol_hark::fetch_account_status(proxy_url.as_ref(), &acct.cookie_header).await {
-      ProtocolOutcome::Ok(s) => (
-        "online",
-        None,
-        s.email.or(s.name),
-        s.quota_text,
-        s.quota_percent.map(|p| p as f64),
-        s.quota_detail,
-      ),
+      ProtocolOutcome::Ok(s) => {
+        let rem = used_to_remaining(s.quota_percent, s.quota_text.as_deref());
+        ("online", None, s.email.or(s.name), s.quota_text, rem, s.quota_detail)
+      }
       ProtocolOutcome::NeedsAuth(m) => ("needs_auth", Some(m), None, None, None, None),
       ProtocolOutcome::FallbackWebView(m) => ("error", Some(m), None, None, None, None),
       ProtocolOutcome::NeedsApproval { .. } => ("online", None, None, None, None, None),
     },
     "cue" => match crate::protocol_cue::check_session(proxy_url.as_ref(), &acct.cookie_header).await {
-      ProtocolOutcome::Ok(s) => (
-        "online",
-        None,
-        s.email.or(s.name),
-        s.quota_text,
-        s.quota_percent.map(|p| p as f64),
-        s.quota_detail,
-      ),
+      ProtocolOutcome::Ok(s) => {
+        let rem = used_to_remaining(s.quota_percent, s.quota_text.as_deref());
+        ("online", None, s.email.or(s.name), s.quota_text, rem, s.quota_detail)
+      }
       ProtocolOutcome::NeedsAuth(m) => ("needs_auth", Some(m), None, None, None, None),
       ProtocolOutcome::FallbackWebView(m) => ("error", Some(m), None, None, None, None),
       ProtocolOutcome::NeedsApproval { .. } => ("online", None, None, None, None, None),
@@ -2125,14 +2335,10 @@ async fn refresh_single_account(state: &AppState, uuid: &str) -> Result<AdminAcc
       }
     }
     "xiaodou" => match crate::protocol_xiaodou::fetch_account_status(proxy_url.as_ref(), &acct.cookie_header).await {
-      ProtocolOutcome::Ok(s) => (
-        "online",
-        None,
-        s.name.or(s.mobile),
-        s.quota_text,
-        s.quota_percent.map(|p| p as f64),
-        s.quota_detail,
-      ),
+      ProtocolOutcome::Ok(s) => {
+        let rem = used_to_remaining(s.quota_percent, s.quota_text.as_deref());
+        ("online", None, s.name.or(s.mobile), s.quota_text, rem, s.quota_detail)
+      }
       ProtocolOutcome::NeedsAuth(m) => ("needs_auth", Some(m), None, None, None, None),
       ProtocolOutcome::FallbackWebView(m) => ("error", Some(m), None, None, None, None),
       ProtocolOutcome::NeedsApproval { .. } => ("online", None, None, None, None, None),
@@ -2510,7 +2716,11 @@ async fn admin_get_settings(State(state): State<AppState>, headers: HeaderMap) -
     return r;
   }
   let s = state.settings.read().await.clone();
-  Json(json!({ "settings": s })).into_response()
+  Json(json!({
+    "settings": s,
+    "defaultGroupPrompts": GroupPromptTemplates::default()
+  }))
+  .into_response()
 }
 
 async fn admin_update_settings(
