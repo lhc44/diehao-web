@@ -285,7 +285,7 @@ svg { display: block; flex-shrink: 0; }
   border: 1px solid var(--glass-border); background: var(--glass-card);
   color: var(--text); cursor: pointer; box-shadow: var(--shadow-btn);
   transition: transform 0.16s var(--press), background 0.2s var(--spring), border-color 0.2s ease;
-  white-space: nowrap;
+  white-space: nowrap; text-decoration: none;
 }
 .btn:active:not(:disabled) { transform: scale(0.95); }
 .btn:disabled { opacity: 0.5; cursor: not-allowed; }

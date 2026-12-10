@@ -3,6 +3,7 @@ FROM node:22-slim AS frontend-builder
 WORKDIR /app/frontend
 COPY frontend/package.json frontend/tsconfig.json frontend/vite.config.ts frontend/index.html ./
 RUN npm install
+COPY frontend/public ./public
 COPY frontend/src ./src
 RUN npm run build
 

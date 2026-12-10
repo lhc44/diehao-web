@@ -1,0 +1,38 @@
+{
+  "manifest_version": 3,
+  "name": "叠号 Cookie 聚合提取器 (Diehao Helper)",
+  "version": "1.0.0",
+  "description": "一键提取小豆(豆包)、Muse、Hark、Cue、ChatGPT Dot 完整 Cookie（含 HttpOnly），用于粘贴导入 diehao-web。",
+  "permissions": [
+    "cookies",
+    "activeTab",
+    "clipboardWrite"
+  ],
+  "host_permissions": [
+    "https://*.doubao.com/*",
+    "https://*.bytedance.com/*",
+    "https://*.muse.ai/*",
+    "https://*.meta.ai/*",
+    "https://*.meta.com/*",
+    "https://*.facebook.com/*",
+    "https://*.hark.com/*",
+    "https://*.cue.im/*",
+    "https://*.manus.im/*",
+    "https://*.chatgpt.com/*",
+    "https://*.openai.com/*"
+  ],
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "叠号 Cookie 聚合提取器",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    }
+  },
+  "icons": {
+    "16": "icons/icon16.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  }
+}

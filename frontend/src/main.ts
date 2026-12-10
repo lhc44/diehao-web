@@ -134,6 +134,7 @@ const IC = {
   plus: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>`,
   refresh: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>`,
   upload: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>`,
+  download: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>`,
   clip: `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>`,
   file: `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>`,
   bolt: `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>`,
@@ -989,6 +990,7 @@ function renderAdminAccountsMain(themeIcon: string): string {
       </div>
       <div class="main-header-actions">
         <button class="btn sm mobile-only" id="toggleThemeHeadBtn" title="切换玻璃主题">${themeIcon}</button>
+        <a class="btn sm" href="/downloads/diehao-cookie-helper.zip" download="diehao-cookie-helper.zip" title="下载 Chrome / Edge 五渠道 Cookie 聚合提取插件">${IC.download}<span class="btn-text-m">提取插件</span></a>
         <button class="btn sm" id="openMaamImportBtn" title="导入 .maam 备份">${IC.upload}<span class="btn-text-m">导入 .maam</span></button>
         <button class="btn sm" id="refreshAllBtn" title="全部刷额度">${IC.refresh}<span class="btn-text-m">刷额度</span></button>
         <button class="btn sm primary" id="openAddAccountBtn" title="新增账号">${IC.plus}<span class="btn-text-m">新增账号</span></button>
@@ -1255,8 +1257,12 @@ function renderModal(): string {
 
             <div id="cookieSection" class="form-grid">
               <div class="field">
-                <label>Cookie / Token 凭据${a?.hasCookie ? '（留空保持不变）' : ''}</label>
-                <textarea id="acctCookie" placeholder="粘贴对应平台的 Cookie Header，或使用下方登录辅助">${esc(state.draftCookie)}</textarea>
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+                  <label style="margin:0">Cookie / Token 凭据${a?.hasCookie ? '（留空保持不变）' : ''}</label>
+                  <a class="btn sm" href="/downloads/diehao-cookie-helper.zip" download="diehao-cookie-helper.zip" style="padding:4px 10px;font-size:11.5px;text-decoration:none">${IC.download}下载 Chrome 聚合提取插件</a>
+                </div>
+                <textarea id="acctCookie" placeholder="用「叠号 Cookie 提取器」插件一键复制后粘贴至此（支持 5 大渠道含 HttpOnly，也兼容直接粘贴 Copy as cURL）">${esc(state.draftCookie)}</textarea>
+                <div style="font-size:11.5px;color:var(--text-muted);line-height:1.45">解压插件后在 <code>chrome://extensions</code> 打开开发者模式 → 加载已解压扩展，即可一键提取小豆 / Muse / Hark / Cue / ChatGPT Dot 完整 Cookie。</div>
               </div>
 
               <div id="dotOauthSection" style="display:none">
@@ -1840,10 +1846,22 @@ function bindWorkbenchEvents() {
       } catch (e: any) { showToast(e.message); }
     });
 
+    const normalizeCookieInput = (raw: string): string => {
+      const s = raw.trim();
+      if (!s) return '';
+      if (/^curl\s+/i.test(s)) {
+        const mB = s.match(/(?:^|\s)(?:-b|--cookie)\s+(['"])([\s\S]*?)\1/);
+        if (mB?.[2]) return mB[2].trim();
+        const mH = s.match(/(?:^|\s)-H\s+(['"])\s*cookie\s*:\s*([\s\S]*?)\1/i);
+        if (mH?.[2]) return mH[2].trim();
+      }
+      return s.replace(/^cookie\s*:\s*/i, '').trim();
+    };
+
     document.getElementById('saveAccountBtn')?.addEventListener('click', async () => {
       const providerId = (document.getElementById('acctProvider') as HTMLSelectElement).value;
       const alias = (document.getElementById('acctAlias') as HTMLInputElement).value.trim();
-      const cookieHeader = (document.getElementById('acctCookie') as HTMLTextAreaElement)?.value.trim() || '';
+      const cookieHeader = normalizeCookieInput((document.getElementById('acctCookie') as HTMLTextAreaElement)?.value || '');
       const baseUrl = (document.getElementById('acctBaseUrl') as HTMLInputElement)?.value.trim() || '';
       const apiKey = (document.getElementById('acctApiKey') as HTMLInputElement)?.value.trim() || '';
       const model = (document.getElementById('acctModel') as HTMLInputElement)?.value.trim() || '';
