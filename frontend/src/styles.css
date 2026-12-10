@@ -159,7 +159,9 @@ svg { display: block; flex-shrink: 0; }
 @media (hover: hover) {
   .rail-btn:hover { background: var(--glass-card); color: var(--text); }
   .list-item:hover { background: var(--glass-card); border-color: var(--glass-border); }
-  .btn:hover:not(:disabled) { background: var(--glass-card-hover); border-color: var(--glass-border-hi); }
+  .btn:not(.primary):not(.danger):hover:not(:disabled) { background: var(--glass-card-hover); border-color: var(--glass-border-hi); }
+  .btn.primary:hover:not(:disabled) { filter: brightness(1.08); box-shadow: 0 8px 22px rgba(56, 189, 248, 0.36), inset 0 1px 0 rgba(255, 255, 255, 0.45); }
+  .btn.danger:hover:not(:disabled) { background: rgba(248, 113, 113, 0.18); border-color: rgba(248, 113, 113, 0.45); }
   .chip:hover { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
   .admin-card:hover { transform: translateY(-2px); border-color: var(--glass-border-hi); background: var(--glass-card-hover); }
   .admin-card:hover::before { opacity: 1; }
@@ -285,7 +287,6 @@ svg { display: block; flex-shrink: 0; }
   transition: transform 0.16s var(--press), background 0.2s var(--spring), border-color 0.2s ease;
   white-space: nowrap;
 }
-.btn:hover:not(:disabled) { background: var(--glass-card-hover); border-color: var(--glass-border-hi); }
 .btn:active:not(:disabled) { transform: scale(0.95); }
 .btn:disabled { opacity: 0.5; cursor: not-allowed; }
 .btn.primary {

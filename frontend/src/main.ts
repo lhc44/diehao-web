@@ -1278,7 +1278,7 @@ function renderModal(): string {
               <div id="xiaodouQrSection" style="display:none">
                 <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
                   <button class="btn sm primary" type="button" id="startXiaodouQrBtn">${IC.qr}生成扫码登录二维码（推荐）</button>
-                  <span style="font-size:11.5px;color:var(--text-muted)">豆包 / 抖音 App 扫码，绕过短信风控</span>
+                  <span style="font-size:11.5px;color:var(--text-muted)">豆包 / 抖音 App 扫码即登，无风控拦截</span>
                 </div>
                 ${state.qrImg ? `
                   <div class="qr-box" style="margin-top:8px">
@@ -1286,18 +1286,6 @@ function renderModal(): string {
                     <div style="font-size:12px;color:var(--text-muted)">${esc(state.qrStatus || '请使用豆包 / 抖音 App 扫码')}</div>
                   </div>
                 ` : ''}
-                <div class="field" style="margin-top:10px;padding-top:10px;border-top:1px solid var(--glass-border)">
-                  <label>备选：手机号短信验证码登录（部分号段可能触发字节 2156 零信任风控，遇拦截请改用上方扫码）</label>
-                  <div style="display:flex;gap:6px">
-                    <input id="xdSmsMobile" value="${esc(state.draftMobile)}" placeholder="11 位手机号" />
-                    <button class="btn sm" type="button" id="sendXdSmsBtn">发送验证码</button>
-                  </div>
-                  <div style="display:flex;gap:6px;margin-top:6px">
-                    <input id="xdSmsCode" placeholder="输入短信验证码" />
-                    <button class="btn sm primary" type="button" id="verifyXdSmsBtn">验证并填入 Cookie</button>
-                  </div>
-                  ${state.smsError ? `<div style="font-size:12px;color:var(--amber);margin-top:6px">${esc(state.smsError)}</div>` : ''}
-                </div>
               </div>
 
               <div id="harkOauthSection" style="display:none">
