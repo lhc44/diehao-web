@@ -156,6 +156,7 @@ const IC = {
   up: `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="18 15 12 9 6 15"/></svg>`,
   down: `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>`,
   wifi: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M1.42 9a16 16 0 0 1 21.16 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><line x1="12" y1="20" x2="12.01" y2="20"/></svg>`,
+  stop: `<svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><rect x="5" y="5" width="14" height="14" rx="2.5"/></svg>`,
   webhook: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg>`,
 };
 
@@ -204,6 +205,7 @@ const state = {
   chatPreviews: {} as Record<string, { text: string; atMs: number }>,
   unreadCounts: {} as Record<string, number>,
   streamingKeys: new Set<string>(),
+  abortControllers: new Map<string, AbortController>(),
   nextClearContext: {} as Record<string, boolean>,
   pendingApprovals: {} as Record<string, { accountUuid: string; historyKey: string; approval: any }>,
   searchHits: [] as { targetType: string; targetId: string; targetName: string; role: string; snippet: string; createdAtMs: number }[],
@@ -497,11 +499,14 @@ async function submitChatApproval(key: string, decision: string) {
 }
 
 async function consumeDirectSse(url: string, body: any, key: string, aiPlaceholder: ChatMessage) {
+  const ac = new AbortController();
+  state.abortControllers.set(key, ac);
   try {
     const res = await fetch(url, {
       method: 'POST', credentials: 'include',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
+      signal: ac.signal,
     });
     if (!res.ok || !res.body) {
       const err = await res.json().catch(() => ({ error: `HTTP ${res.status}` }));
@@ -567,8 +572,16 @@ async function consumeDirectSse(url: string, body: any, key: string, aiPlacehold
       }
     }
   } catch (e: any) {
-    aiPlaceholder.content = `网络错误：${e?.message || e}`;
+    if (e?.name === 'AbortError') {
+      if (aiPlaceholder.content === '正在连接原生协议通道…' || aiPlaceholder.content === '已提交审批决定，等待 AI 继续执行…') {
+        aiPlaceholder.content = '已手动停止生成';
+      }
+      showToast('已停止当前回复');
+    } else {
+      aiPlaceholder.content = `网络错误：${e?.message || e}`;
+    }
   } finally {
+    state.abortControllers.delete(key);
     state.streamingKeys.delete(key);
     render();
     if (state.tab === 'chat' && state.activeChatKey === key) scrollChatBottom();
@@ -602,11 +615,14 @@ async function sendGroupChat(prompt: string) {
   render();
   scrollChatBottom();
 
+  const ac = new AbortController();
+  state.abortControllers.set(gKey, ac);
   try {
     const res = await fetch(`/api/groups/${encodeURIComponent(g.id)}/send`, {
       method: 'POST', credentials: 'include',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ prompt: finalPrompt, mode: g.mode, attachments: atts }),
+      signal: ac.signal,
     });
     if (!res.ok || !res.body) {
       const err = await res.json().catch(() => ({ error: `HTTP ${res.status}` }));
@@ -666,7 +682,15 @@ async function sendGroupChat(prompt: string) {
         }
       }
     }
+  } catch (e: any) {
+    if (e?.name === 'AbortError') {
+      liveMap.forEach(m => { if (m.content === '思考中…') m.content = '已手动停止'; });
+      showToast('已停止群聊本轮协作');
+    } else {
+      showToast(`群聊异常：${e?.message || e}`);
+    }
   } finally {
+    state.abortControllers.delete(gKey);
     state.streamingKeys.delete(gKey);
     render();
     if (state.tab === 'groups' && state.activeGroupId === g.id) scrollChatBottom();
@@ -1032,7 +1056,9 @@ function renderChatMain(themeIcon: string): string {
       </div>
       <div class="composer-box">
         <textarea class="composer-input" id="chatInput" rows="1" placeholder="输入消息…" ${!key || isStreamingHere ? 'disabled' : ''}></textarea>
-        <button class="btn primary" id="sendChatBtn" ${!key || isStreamingHere ? 'disabled' : ''}>${IC.send}<span class="btn-text-m">${isStreamingHere ? '回复中' : '发送'}</span></button>
+        ${isStreamingHere
+          ? `<button class="btn danger" id="stopChatBtn" type="button" title="停止当前回复">${IC.stop}<span class="btn-text-m">停止</span></button>`
+          : `<button class="btn primary" id="sendChatBtn" ${!key ? 'disabled' : ''}>${IC.send}<span class="btn-text-m">发送</span></button>`}
       </div>
     </div>
   `;
@@ -1124,7 +1150,9 @@ function renderGroupMain(themeIcon: string): string {
       </div>
       <div class="composer-box">
         <textarea class="composer-input" id="groupInput" rows="1" placeholder="向群聊发消息…" ${isGroupStreaming ? 'disabled' : ''}></textarea>
-        <button class="btn primary" id="sendGroupBtn" ${isGroupStreaming ? 'disabled' : ''}>${IC.send}<span class="btn-text-m">${isGroupStreaming ? '协作中' : '发送'}</span></button>
+        ${isGroupStreaming
+          ? `<button class="btn danger" id="stopGroupBtn" type="button" title="停止群聊本轮协作">${IC.stop}<span class="btn-text-m">停止</span></button>`
+          : `<button class="btn primary" id="sendGroupBtn">${IC.send}<span class="btn-text-m">发送</span></button>`}
       </div>
     </div>
   `;
@@ -1827,6 +1855,9 @@ function bindWorkbenchEvents() {
     sendDirectChat(val);
   };
   document.getElementById('sendChatBtn')?.addEventListener('click', sendChatHandler);
+  document.getElementById('stopChatBtn')?.addEventListener('click', () => {
+    state.abortControllers.get(state.activeChatKey)?.abort();
+  });
   document.getElementById('chatInput')?.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendChatHandler(); } });
   document.getElementById('clearChatBtn')?.addEventListener('click', async () => {
     if (!confirm('确认清空当前对话记录？')) return;
@@ -1883,6 +1914,9 @@ function bindWorkbenchEvents() {
     sendGroupChat(val);
   };
   document.getElementById('sendGroupBtn')?.addEventListener('click', sendGroupHandler);
+  document.getElementById('stopGroupBtn')?.addEventListener('click', () => {
+    state.abortControllers.get(`group:${state.activeGroupId}`)?.abort();
+  });
   document.getElementById('groupInput')?.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendGroupHandler(); } });
 
   document.querySelectorAll<HTMLElement>('[data-note-id]').forEach(el => {

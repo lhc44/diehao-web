@@ -75,6 +75,13 @@ pub fn build_router(state: AppState) -> Router {
     .with_state(state)
 }
 
+struct AbortOnDrop<T>(tokio::task::JoinHandle<T>);
+impl<T> Drop for AbortOnDrop<T> {
+  fn drop(&mut self) {
+    self.0.abort();
+  }
+}
+
 fn json_err(code: StatusCode, msg: impl Into<String>) -> Response {
   (code, Json(json!({ "error": msg.into() }))).into_response()
 }
@@ -775,9 +782,9 @@ async fn chat_send_sse(
     });
     yield Ok::<Event, Infallible>(Event::default().event("meta").data(meta.to_string()));
 
-    let handle = tokio::spawn(async move {
+    let mut handle = AbortOnDrop(tokio::spawn(async move {
       run_account_turn_detailed(&state_clone, &acct_clone, &prompt, None, &attachments_clone, clear_ctx, &api_history, tx).await
-    });
+    }));
 
     let mut last_sent = String::new();
     while let Some(chunk) = rx.recv().await {
@@ -788,7 +795,7 @@ async fn chat_send_sse(
       }
     }
 
-    match handle.await {
+    match (&mut handle.0).await {
       Ok(Ok(TurnOutcome::Reply(final_text, media))) => {
         let saved_notes = maybe_apply_ai_note_appends(&state, &username_clone, &final_text).await;
         if !saved_notes.is_empty() {
@@ -1315,9 +1322,9 @@ async fn group_send_sse(
       let ac1 = cmd_acct.clone();
       let atts1 = req_attachments.clone();
       let cmd_role = cmd_member.role_prompt.clone();
-      let h1 = tokio::spawn(async move {
+      let mut h1 = AbortOnDrop(tokio::spawn(async move {
         run_account_turn(&st1, &ac1, &plan_prompt, Some(&cmd_role), &atts1, false, ptx).await
-      });
+      }));
       let mut last_p = String::new();
       while let Some(c) = prx.recv().await {
         if c != last_p {
@@ -1329,7 +1336,7 @@ async fn group_send_sse(
           }).to_string()));
         }
       }
-      let plan_text = match h1.await {
+      let plan_text = match (&mut h1.0).await {
         Ok(Ok((txt, media))) => {
           let _ = maybe_apply_ai_note_appends(&state, &owner_username, &txt).await;
           let msg = ChatMessage {
@@ -1416,7 +1423,7 @@ async fn group_send_sse(
           let rr = round_results.clone();
           let slot_c = task.target_slot.clone();
           let tag_c = task.target_display_tag.clone();
-          worker_handles.push(tokio::spawn(async move {
+          worker_handles.push(AbortOnDrop(tokio::spawn(async move {
             let (tx2, mut rx2) = mpsc::unbounded_channel::<String>();
             let etx_d = etx.clone();
             let u_d = w_key.clone();
@@ -1454,14 +1461,14 @@ async fn group_send_sse(
                 let _ = etx.send(("member_error".to_string(), json!({ "accountUuid": w_key, "alias": ac.alias, "error": e })));
               }
             }
-          }));
+          })));
         }
         drop(ev_tx);
         while let Some((ev_name, val)) = ev_rx.recv().await {
           yield Ok(Event::default().event(ev_name).data(val.to_string()));
         }
-        for h in worker_handles {
-          let _ = h.await;
+        for mut h in worker_handles {
+          let _ = (&mut h.0).await;
         }
 
         // Commander synthesizes (with shared context, commander role, failure visibility & 2800-char cap)
@@ -1486,9 +1493,9 @@ async fn group_send_sse(
         let st3 = state.clone();
         let ac3 = cmd_acct.clone();
         let cmd_role3 = cmd_member.role_prompt.clone();
-        let h3 = tokio::spawn(async move {
+        let mut h3 = AbortOnDrop(tokio::spawn(async move {
           run_account_turn(&st3, &ac3, &synth_prompt, Some(&cmd_role3), &[], false, stx).await
-        });
+        }));
         let mut last_s = String::new();
         while let Some(c) = srx.recv().await {
           if c != last_s {
@@ -1500,7 +1507,7 @@ async fn group_send_sse(
             }).to_string()));
           }
         }
-        match h3.await {
+        match (&mut h3.0).await {
           Ok(Ok((txt, media))) => {
             let _ = maybe_apply_ai_note_appends(&state, &owner_username, &txt).await;
             let msg = ChatMessage {
@@ -1568,9 +1575,9 @@ async fn group_send_sse(
         let ac = acct.clone();
         let role_sys = member.role_prompt.clone();
         let atts_c = req_attachments.clone();
-        let handle = tokio::spawn(async move {
+        let mut handle = AbortOnDrop(tokio::spawn(async move {
           run_account_turn(&st, &ac, &full_prompt, Some(&role_sys), &atts_c, false, tx).await
-        });
+        }));
 
         let mut last = String::new();
         while let Some(chunk) = rx.recv().await {
@@ -1584,7 +1591,7 @@ async fn group_send_sse(
           }
         }
 
-        match handle.await {
+        match (&mut handle.0).await {
           Ok(Ok((text, media))) => {
             let _ = maybe_apply_ai_note_appends(&state, &owner_username, &text).await;
             collected_replies.push((acct.alias.clone(), text.clone()));
@@ -1638,7 +1645,7 @@ async fn group_send_sse(
         let etx = ev_tx.clone();
         let role_sys = member.role_prompt.clone();
         let atts_c = req_attachments.clone();
-        handles.push(tokio::spawn(async move {
+        handles.push(AbortOnDrop(tokio::spawn(async move {
           let (ptx, mut prx) = mpsc::unbounded_channel::<String>();
           let etx_delta = etx.clone();
           let uuid_d = ac.uuid.clone();
@@ -1682,14 +1689,14 @@ async fn group_send_sse(
               })));
             }
           }
-        }));
+        })));
       }
       drop(ev_tx);
       while let Some((ev_name, val)) = ev_rx.recv().await {
         yield Ok(Event::default().event(ev_name).data(val.to_string()));
       }
-      for h in handles {
-        let _ = h.await;
+      for mut h in handles {
+        let _ = (&mut h.0).await;
       }
     }
 
