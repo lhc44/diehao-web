@@ -609,6 +609,14 @@ fn extract_text_from_blocks(blocks: &[Value]) -> String {
               .and_then(|v| v.as_str())
               .unwrap_or("");
             parts.push(format!("\n```{lang}\n{code}\n```\n"));
+          } else if let Some(t) = inner
+            .get("text_block")
+            .and_then(|tb| tb.get("text"))
+            .and_then(|v| v.as_str())
+          {
+            if !t.is_empty() {
+              parts.push(t.to_string());
+            }
           } else if let Some(t) = inner.get("text").and_then(|v| v.as_str()) {
             if !t.is_empty() {
               parts.push(t.to_string());
@@ -633,7 +641,14 @@ fn extract_text_from_message_obj(msg: &Value) -> String {
   if let Some(content_val) = msg.get("content") {
     if let Some(s) = content_val.as_str() {
       let trimmed = s.trim();
-      if trimmed.starts_with('{') {
+      if trimmed.starts_with('[') {
+        if let Ok(Value::Array(arr)) = serde_json::from_str::<Value>(trimmed) {
+          let txt = extract_text_from_blocks(&arr);
+          if !txt.trim().is_empty() {
+            return txt;
+          }
+        }
+      } else if trimmed.starts_with('{') {
         if let Ok(inner) = serde_json::from_str::<Value>(trimmed) {
           if let Some(code) = inner.get("code").and_then(|v| v.as_str()).filter(|c| !c.is_empty()) {
             let lang = inner
@@ -1111,6 +1126,32 @@ impl XiaodouSseAccumulator {
         let txt = extract_text_from_message_obj(msg_obj);
         if !txt.trim().is_empty() {
           self.upsert_block_text("message", &txt, true);
+        }
+      }
+    }
+
+    if let Some(blocks) = val
+      .get("content")
+      .and_then(|c| c.get("content_block"))
+      .and_then(|v| v.as_array())
+    {
+      for (idx, b) in blocks.iter().enumerate() {
+        let bid = b
+          .get("block_id")
+          .and_then(|v| v.as_str())
+          .filter(|s| !s.is_empty())
+          .map(ToString::to_string)
+          .unwrap_or_else(|| format!("stream_block_{idx}"));
+        let b_content = b.get("content").unwrap_or(&Value::Null);
+        if let Some(cb) = b_content.get("code_block").or_else(|| b.get("code_block")) {
+          let lang = cb.get("language").and_then(|v| v.as_str()).unwrap_or("");
+          let code = cb.get("code").and_then(|v| v.as_str()).unwrap_or("");
+          self.upsert_code_block(&bid, lang, code, false);
+        } else {
+          let txt = extract_text_from_blocks(std::slice::from_ref(b));
+          if !txt.is_empty() {
+            self.upsert_block_text(&bid, &txt, false);
+          }
         }
       }
     }

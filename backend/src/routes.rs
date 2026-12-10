@@ -41,6 +41,7 @@ pub fn build_router(state: AppState) -> Router {
     .route("/api/groups", get(list_groups).post(create_group))
     .route("/api/groups/:id", put(update_group).delete(delete_group))
     .route("/api/groups/:id/send", post(group_send_sse))
+    .route("/api/groups/:id/new-context", post(group_new_context))
     .route("/api/notes", get(list_notes).post(create_note))
     .route("/api/notes/:id", put(update_note).delete(delete_note))
     // Admin-only management endpoints (hard 403 for non-admin)
@@ -383,6 +384,7 @@ async fn run_account_turn(
     system_prompt_override,
     attachments,
     clear_context,
+    &[],
     progress_tx,
   )
   .await?
@@ -395,6 +397,7 @@ async fn run_account_turn(
   }
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn run_account_turn_detailed(
   state: &AppState,
   account: &WebAccount,
@@ -402,6 +405,7 @@ async fn run_account_turn_detailed(
   system_prompt_override: Option<&str>,
   attachments: &[DirectUploadAttachment],
   clear_context: bool,
+  api_history: &[(String, String)],
   progress_tx: mpsc::UnboundedSender<String>,
 ) -> Result<TurnOutcome, String> {
   let proxy_url = state.effective_proxy_url(account).await;
@@ -533,9 +537,11 @@ async fn run_account_turn_detailed(
         created_at_ms: account.created_at_ms.max(0) as u64,
       };
       let tx = progress_tx.clone();
-      let reply = crate::group_transport::execute_openai_api_turn_with_attachments(
+      let reply = crate::group_transport::execute_openai_api_turn_with_context(
         &ext,
+        proxy_url.as_ref(),
         sys,
+        api_history,
         prompt,
         attachments,
         move |delta| {
@@ -683,10 +689,14 @@ async fn chat_send_sse(
         .filter(|a| a.provider_id == *pid && a.enabled && a.online_status != "needs_auth")
         .collect();
       candidates.sort_by(|a, b| {
-        b.quota_percent
-          .unwrap_or(-1.0)
-          .partial_cmp(&a.quota_percent.unwrap_or(-1.0))
-          .unwrap_or(std::cmp::Ordering::Equal)
+        let a_on = if a.online_status == "online" { 1u8 } else { 0u8 };
+        let b_on = if b.online_status == "online" { 1u8 } else { 0u8 };
+        b_on.cmp(&a_on).then_with(|| {
+          b.quota_percent
+            .unwrap_or(-1.0)
+            .partial_cmp(&a.quota_percent.unwrap_or(-1.0))
+            .unwrap_or(std::cmp::Ordering::Equal)
+        })
       });
       candidates.first().cloned().cloned()
     } else {
@@ -707,6 +717,34 @@ async fn chat_send_sse(
 
   let user_media = attachments_to_media_previews(&req.attachments);
   let mut history = state.load_chat_history(&user.username, &history_key);
+  if req.clear_context {
+    history.push(ChatMessage {
+      id: Uuid::new_v4().to_string(),
+      role: "system".to_string(),
+      content: "已开启新对话上下文".to_string(),
+      sender_name: None,
+      provider_id: None,
+      account_uuid: None,
+      media: vec![],
+      created_at_ms: now_ms(),
+    });
+  }
+  let api_history: Vec<(String, String)> = if req.clear_context {
+    vec![]
+  } else {
+    let start_idx = history
+      .iter()
+      .rposition(|m| m.role == "system")
+      .map(|i| i + 1)
+      .unwrap_or(0);
+    let slice = &history[start_idx..];
+    let skip = slice.len().saturating_sub(24);
+    slice[skip..]
+      .iter()
+      .filter(|m| m.role == "user" || m.role == "assistant")
+      .map(|m| (m.role.clone(), m.content.chars().take(4000).collect()))
+      .collect()
+  };
   let user_msg = ChatMessage {
     id: Uuid::new_v4().to_string(),
     role: "user".to_string(),
@@ -738,7 +776,7 @@ async fn chat_send_sse(
     yield Ok::<Event, Infallible>(Event::default().event("meta").data(meta.to_string()));
 
     let handle = tokio::spawn(async move {
-      run_account_turn_detailed(&state_clone, &acct_clone, &prompt, None, &attachments_clone, clear_ctx, tx).await
+      run_account_turn_detailed(&state_clone, &acct_clone, &prompt, None, &attachments_clone, clear_ctx, &api_history, tx).await
     });
 
     let mut last_sent = String::new();
@@ -1042,6 +1080,107 @@ struct GroupSendReq {
   attachments: Vec<DirectUploadAttachment>,
 }
 
+async fn group_new_context(
+  State(state): State<AppState>,
+  headers: HeaderMap,
+  Path(id): Path<String>,
+) -> Response {
+  let user = match require_user(&state, &headers).await {
+    Ok(u) => u,
+    Err(r) => return r,
+  };
+  let msg = ChatMessage {
+    id: Uuid::new_v4().to_string(),
+    role: "system".to_string(),
+    content: "已开启新群聊上下文（后续发言仅参考此分割线后的内容）".to_string(),
+    sender_name: None,
+    provider_id: None,
+    account_uuid: None,
+    media: vec![],
+    created_at_ms: now_ms(),
+  };
+  {
+    let mut groups = state.groups.write().await;
+    let Some(g) = groups.iter_mut().find(|g| g.id == id) else {
+      return json_err(StatusCode::NOT_FOUND, "群聊不存在");
+    };
+    if !user.role.is_admin() && g.owner != user.username {
+      return json_err(StatusCode::FORBIDDEN, "无权访问该群聊");
+    }
+    g.messages.push(msg.clone());
+    g.updated_at_ms = now_ms();
+  }
+  let _ = state.save_groups().await;
+  Json(json!({ "ok": true, "message": msg })).into_response()
+}
+
+fn build_group_context_pack(
+  group: &WebGroup,
+  all_members: &[(WebGroupMember, WebAccount)],
+  self_acct: &WebAccount,
+  self_member: &WebGroupMember,
+) -> String {
+  let mut out = String::new();
+  out.push_str(&format!(
+    "[多AI群聊场景]\n群名：{}\n你在本群的昵称：{}\n",
+    group.name, self_acct.alias
+  ));
+  if !self_member.role_prompt.trim().is_empty() {
+    out.push_str(&format!("你的角色设定：{}\n", self_member.role_prompt.trim()));
+  }
+  let roster = all_members
+    .iter()
+    .map(|(m, a)| {
+      let role_s = m.role_prompt.trim();
+      if role_s.is_empty() {
+        format!("@{}({})", a.alias, provider_display_name(&a.provider_id))
+      } else {
+        format!("@{}({}·{})", a.alias, provider_display_name(&a.provider_id), role_s)
+      }
+    })
+    .collect::<Vec<_>>()
+    .join("、");
+  out.push_str(&format!("本群全部成员：{roster}\n"));
+  if !group.shared_context.trim().is_empty() {
+    out.push_str(&format!("\n[群共享背景]\n{}\n", group.shared_context.trim()));
+  }
+  // Recent group history after last system reset marker (excluding the current user message at the very end)
+  let prior_len = group.messages.len().saturating_sub(1);
+  let prior = &group.messages[..prior_len];
+  let start_idx = prior
+    .iter()
+    .rposition(|m| m.role == "system")
+    .map(|i| i + 1)
+    .unwrap_or(0);
+  let slice = &prior[start_idx..];
+  let take_from = slice.len().saturating_sub(8);
+  let recent: Vec<String> = slice[take_from..]
+    .iter()
+    .filter(|m| m.role == "user" || m.role == "assistant")
+    .map(|m| {
+      let who = m.sender_name.as_deref().unwrap_or(if m.role == "user" { "用户" } else { "AI" });
+      let clip: String = m.content.trim().chars().take(500).collect();
+      format!("{who}: {clip}")
+    })
+    .collect();
+  if !recent.is_empty() {
+    out.push_str("\n[本群近期对话记录]\n");
+    out.push_str(&recent.join("\n"));
+    out.push('\n');
+  }
+  out.push_str("\n（提示：直接以你的身份自然回复，不要复述上方方括号标签。）\n\n");
+  out
+}
+
+fn acct_to_storage_key(a: &WebAccount) -> crate::storage::AccountKey {
+  let pid = crate::providers::ProviderId::parse(&a.provider_id)
+    .unwrap_or_else(crate::providers::ProviderId::api);
+  crate::storage::AccountKey {
+    provider_id: pid,
+    uuid: a.uuid.clone(),
+  }
+}
+
 async fn group_send_sse(
   State(state): State<AppState>,
   headers: HeaderMap,
@@ -1119,51 +1258,55 @@ async fn group_send_sse(
   let group_id = group.id.clone();
   let commander_uuid_cfg = group.commander_uuid.clone();
   let req_attachments = req.attachments;
+  let owner_username = user.username.clone();
 
   let sse_stream = stream! {
     let mut collected_replies: Vec<(String, String)> = Vec::new();
 
     if mode == "commander" && mentioned.len() >= 2 {
-      // Phase 1: Commander decomposes task
+      use crate::group_orchestrator::{
+        build_commander_synthesis_instruction, build_commander_system_instruction,
+        build_worker_task_instruction, parse_commander_plan, slot_label, CommanderPlan,
+        CommanderWorker,
+      };
       let cmd_idx = commander_uuid_cfg
         .as_deref()
         .and_then(|cid| mentioned.iter().position(|(_, a)| a.uuid == cid))
         .unwrap_or(0);
       let (cmd_member, cmd_acct) = mentioned[cmd_idx].clone();
-      let workers: Vec<(WebGroupMember, WebAccount)> = mentioned
+      let cmd_key = acct_to_storage_key(&cmd_acct);
+      let is_cmd_hark = cmd_acct.provider_id == "hark";
+
+      let worker_pairs: Vec<(WebGroupMember, WebAccount)> = mentioned
         .iter()
         .enumerate()
         .filter(|(i, _)| *i != cmd_idx)
         .map(|(_, pair)| pair.clone())
         .collect();
-
-      let roster = workers
+      let orch_workers: Vec<CommanderWorker> = worker_pairs
         .iter()
         .enumerate()
-        .map(|(i, (m, a))| {
-          let role_note = if m.role_prompt.trim().is_empty() {
-            "通用协作成员".to_string()
-          } else {
-            m.role_prompt.trim().to_string()
-          };
-          format!("- 成员{}「{}」({}): {}", i + 1, a.alias, provider_display_name(&a.provider_id), role_note)
+        .map(|(i, (m, a))| CommanderWorker {
+          key: acct_to_storage_key(a),
+          slot: slot_label(i),
+          alias: a.alias.clone(),
+          provider_short: provider_display_name(&a.provider_id).to_string(),
+          display_tag: a.alias.clone(),
+          role: if m.role_prompt.trim().is_empty() { None } else { Some(m.role_prompt.trim().to_string()) },
         })
-        .collect::<Vec<_>>()
-        .join("\n");
+        .collect();
 
-      let mut plan_prompt = String::new();
-      if !shared_ctx.trim().is_empty() {
-        plan_prompt.push_str(&format!("[共享背景]\n{}\n\n", shared_ctx.trim()));
-      }
-      plan_prompt.push_str(&format!(
-        "你是本群的「指挥官」。请根据用户目标，将任务拆解并分配给以下执行成员，简洁输出分工方案：\n{}\n\n[用户任务]\n{}",
-        roster, prompt
-      ));
+      let cmd_ctx = build_group_context_pack(&group, &member_accounts, &cmd_acct, &cmd_member);
+      let plan_prompt = format!(
+        "{cmd_ctx}{}",
+        build_commander_system_instruction(1, 2, &prompt, &orch_workers, is_cmd_hark)
+      );
 
       let plan_key = format!("cmd_plan_{}", cmd_acct.uuid);
+      let plan_alias = format!("{}（指挥官拆解）", cmd_acct.alias);
       yield Ok::<Event, Infallible>(Event::default().event("member_start").data(json!({
         "accountUuid": plan_key,
-        "alias": format!("🎖️ {}（指挥官拆解）", cmd_acct.alias),
+        "alias": plan_alias,
         "providerId": cmd_acct.provider_id
       }).to_string()));
 
@@ -1181,18 +1324,19 @@ async fn group_send_sse(
           last_p = c.clone();
           yield Ok(Event::default().event("member_delta").data(json!({
             "accountUuid": plan_key,
-            "alias": format!("🎖️ {}（指挥官拆解）", cmd_acct.alias),
+            "alias": plan_alias,
             "text": c
           }).to_string()));
         }
       }
       let plan_text = match h1.await {
         Ok(Ok((txt, media))) => {
+          let _ = maybe_apply_ai_note_appends(&state, &owner_username, &txt).await;
           let msg = ChatMessage {
             id: Uuid::new_v4().to_string(),
             role: "assistant".to_string(),
             content: txt.clone(),
-            sender_name: Some(format!("🎖️ {}（指挥官拆解）", cmd_acct.alias)),
+            sender_name: Some(plan_alias.clone()),
             provider_id: Some(cmd_acct.provider_id.clone()),
             account_uuid: Some(plan_key.clone()),
             media,
@@ -1203,111 +1347,147 @@ async fn group_send_sse(
           txt
         }
         Ok(Err(e)) => {
-          yield Ok(Event::default().event("member_error").data(json!({ "accountUuid": plan_key, "alias": cmd_acct.alias, "error": e }).to_string()));
+          yield Ok(Event::default().event("member_error").data(json!({ "accountUuid": plan_key, "alias": plan_alias, "error": e }).to_string()));
           String::new()
         }
         Err(e) => {
-          yield Ok(Event::default().event("member_error").data(json!({ "accountUuid": plan_key, "alias": cmd_acct.alias, "error": e.to_string() }).to_string()));
+          yield Ok(Event::default().event("member_error").data(json!({ "accountUuid": plan_key, "alias": plan_alias, "error": e.to_string() }).to_string()));
           String::new()
         }
       };
 
-      // Phase 2: Workers execute in parallel
-      let (ev_tx, mut ev_rx) = mpsc::unbounded_channel::<(String, Value)>();
-      let mut worker_handles = Vec::new();
-      let worker_results: std::sync::Arc<tokio::sync::Mutex<Vec<(String, String)>>> =
-        std::sync::Arc::new(tokio::sync::Mutex::new(Vec::new()));
+      // Parse commander plan with original group_orchestrator (up to 2 rounds)
+      let mut current_plan = parse_commander_plan(&plan_text, &orch_workers, &cmd_key);
+      // Fallback: if commander wrote substantive plan text without strict @tag lines AND prompt is not a short greeting
+      if matches!(current_plan, CommanderPlan::FinalAnswer(_))
+        && !plan_text.trim().is_empty()
+        && prompt.chars().count() > 10
+        && (plan_text.contains("分工") || plan_text.contains("子任务") || plan_text.contains("负责"))
+      {
+        let fallback_tasks = orch_workers
+          .iter()
+          .map(|w| crate::group_orchestrator::CommanderDispatch {
+            target_member: w.key.clone(),
+            target_slot: w.slot.clone(),
+            target_alias: w.alias.clone(),
+            target_display_tag: w.display_tag.clone(),
+            instruction: format!("请根据指挥官的整体分工方案，聚焦完成属于「{}」的任务：\n{}", w.alias, plan_text),
+          })
+          .collect();
+        current_plan = CommanderPlan::Dispatch {
+          summary: String::new(),
+          tasks: fallback_tasks,
+        };
+      }
 
-      for (member, acct) in workers {
-        let mut w_prompt = String::new();
-        if !shared_ctx.trim().is_empty() {
-          w_prompt.push_str(&format!("[共享背景]\n{}\n\n", shared_ctx.trim()));
-        }
-        if !member.role_prompt.trim().is_empty() {
-          w_prompt.push_str(&format!("[你的角色人设]\n{}\n\n", member.role_prompt.trim()));
-        }
-        w_prompt.push_str(&format!(
-          "[用户总目标]\n{}\n\n[指挥官分工方案]\n{}\n\n请作为成员「{}」聚焦完成你的分工部分：",
-          prompt, plan_text, acct.alias
-        ));
-        let _ = ev_tx.send(("member_start".to_string(), json!({
-          "accountUuid": acct.uuid,
-          "alias": acct.alias,
-          "providerId": acct.provider_id
-        })));
-        let st = state.clone();
-        let ac = acct.clone();
-        let gid = group_id.clone();
-        let etx = ev_tx.clone();
-        let atts_w = req_attachments.clone();
-        let role_sys = member.role_prompt.clone();
-        let wr = worker_results.clone();
-        worker_handles.push(tokio::spawn(async move {
-          let (tx2, mut rx2) = mpsc::unbounded_channel::<String>();
-          let etx_d = etx.clone();
-          let u_d = ac.uuid.clone();
-          let a_d = ac.alias.clone();
-          let fwd = tokio::spawn(async move {
-            let mut last = String::new();
-            while let Some(c) = rx2.recv().await {
-              if c != last {
-                last = c.clone();
-                let _ = etx_d.send(("member_delta".to_string(), json!({ "accountUuid": u_d, "alias": a_d, "text": c })));
+      for round in 1u8..=2u8 {
+        let tasks = match current_plan {
+          CommanderPlan::Dispatch { tasks, .. } if !tasks.is_empty() => tasks,
+          _ => break,
+        };
+
+        let (ev_tx, mut ev_rx) = mpsc::unbounded_channel::<(String, Value)>();
+        let mut worker_handles = Vec::new();
+        let round_results: std::sync::Arc<tokio::sync::Mutex<Vec<(String, String, Result<String, String>)>>> =
+          std::sync::Arc::new(tokio::sync::Mutex::new(Vec::new()));
+
+        for task in tasks {
+          let Some((member, acct)) = worker_pairs.iter().find(|(_, a)| a.uuid == task.target_member.uuid).cloned() else {
+            continue;
+          };
+          let w_ctx = build_group_context_pack(&group, &member_accounts, &acct, &member);
+          let w_prompt = format!(
+            "{w_ctx}{}",
+            build_worker_task_instruction(&cmd_acct.alias, &prompt, &task.instruction, acct.provider_id == "hark")
+          );
+          let w_key = if round == 1 { acct.uuid.clone() } else { format!("{}_r{}", acct.uuid, round) };
+          let _ = ev_tx.send(("member_start".to_string(), json!({
+            "accountUuid": w_key,
+            "alias": acct.alias,
+            "providerId": acct.provider_id
+          })));
+          let st = state.clone();
+          let ac = acct.clone();
+          let gid = group_id.clone();
+          let owner_u = owner_username.clone();
+          let etx = ev_tx.clone();
+          let atts_w = req_attachments.clone();
+          let role_sys = member.role_prompt.clone();
+          let rr = round_results.clone();
+          let slot_c = task.target_slot.clone();
+          let tag_c = task.target_display_tag.clone();
+          worker_handles.push(tokio::spawn(async move {
+            let (tx2, mut rx2) = mpsc::unbounded_channel::<String>();
+            let etx_d = etx.clone();
+            let u_d = w_key.clone();
+            let a_d = ac.alias.clone();
+            let fwd = tokio::spawn(async move {
+              let mut last = String::new();
+              while let Some(c) = rx2.recv().await {
+                if c != last {
+                  last = c.clone();
+                  let _ = etx_d.send(("member_delta".to_string(), json!({ "accountUuid": u_d, "alias": a_d, "text": c })));
+                }
+              }
+            });
+            let res = run_account_turn(&st, &ac, &w_prompt, Some(&role_sys), &atts_w, false, tx2).await;
+            let _ = fwd.await;
+            match res {
+              Ok((text, media)) => {
+                let _ = maybe_apply_ai_note_appends(&st, &owner_u, &text).await;
+                rr.lock().await.push((slot_c, tag_c, Ok(text.clone())));
+                let msg = ChatMessage {
+                  id: Uuid::new_v4().to_string(),
+                  role: "assistant".to_string(),
+                  content: text,
+                  sender_name: Some(ac.alias.clone()),
+                  provider_id: Some(ac.provider_id.clone()),
+                  account_uuid: Some(w_key.clone()),
+                  media,
+                  created_at_ms: now_ms(),
+                };
+                append_group_msg(&st, &gid, msg.clone()).await;
+                let _ = etx.send(("member_done".to_string(), serde_json::to_value(&msg).unwrap_or_default()));
+              }
+              Err(e) => {
+                rr.lock().await.push((slot_c, tag_c, Err(e.clone())));
+                let _ = etx.send(("member_error".to_string(), json!({ "accountUuid": w_key, "alias": ac.alias, "error": e })));
               }
             }
-          });
-          let res = run_account_turn(&st, &ac, &w_prompt, Some(&role_sys), &atts_w, false, tx2).await;
-          let _ = fwd.await;
-          match res {
-            Ok((text, media)) => {
-              wr.lock().await.push((ac.alias.clone(), text.clone()));
-              let msg = ChatMessage {
-                id: Uuid::new_v4().to_string(),
-                role: "assistant".to_string(),
-                content: text,
-                sender_name: Some(ac.alias.clone()),
-                provider_id: Some(ac.provider_id.clone()),
-                account_uuid: Some(ac.uuid.clone()),
-                media,
-                created_at_ms: now_ms(),
-              };
-              append_group_msg(&st, &gid, msg.clone()).await;
-              let _ = etx.send(("member_done".to_string(), serde_json::to_value(&msg).unwrap_or_default()));
-            }
-            Err(e) => {
-              let _ = etx.send(("member_error".to_string(), json!({ "accountUuid": ac.uuid, "alias": ac.alias, "error": e })));
-            }
-          }
-        }));
-      }
-      drop(ev_tx);
-      while let Some((ev_name, val)) = ev_rx.recv().await {
-        yield Ok(Event::default().event(ev_name).data(val.to_string()));
-      }
-      for h in worker_handles {
-        let _ = h.await;
-      }
-
-      // Phase 3: Commander synthesizes final conclusion
-      let collected = worker_results.lock().await.clone();
-      if !collected.is_empty() {
-        let mut synth_prompt = format!("[用户原始任务]\n{}\n\n[各成员执行汇报]\n", prompt);
-        for (name, txt) in &collected {
-          synth_prompt.push_str(&format!("--- {} ---\n{}\n\n", name, txt));
+          }));
         }
-        synth_prompt.push_str("请你作为「指挥官」汇总以上各成员成果，去伪存真，输出结构化的最终交付结论：");
+        drop(ev_tx);
+        while let Some((ev_name, val)) = ev_rx.recv().await {
+          yield Ok(Event::default().event(ev_name).data(val.to_string()));
+        }
+        for h in worker_handles {
+          let _ = h.await;
+        }
 
-        let synth_key = format!("cmd_synth_{}", cmd_acct.uuid);
+        // Commander synthesizes (with shared context, commander role, failure visibility & 2800-char cap)
+        let res_list = round_results.lock().await.clone();
+        if res_list.is_empty() {
+          break;
+        }
+        let synth_body = build_commander_synthesis_instruction(round, 2, &prompt, &res_list, is_cmd_hark);
+        let synth_prompt = if shared_ctx.trim().is_empty() {
+          synth_body
+        } else {
+          format!("[群共享背景]\n{}\n\n{synth_body}", shared_ctx.trim())
+        };
+        let synth_key = format!("cmd_synth_{}_r{}", cmd_acct.uuid, round);
+        let synth_alias = format!("{}（指挥官汇总）", cmd_acct.alias);
         yield Ok(Event::default().event("member_start").data(json!({
           "accountUuid": synth_key,
-          "alias": format!("🏆 {}（指挥官汇总）", cmd_acct.alias),
+          "alias": synth_alias,
           "providerId": cmd_acct.provider_id
         }).to_string()));
         let (stx, mut srx) = mpsc::unbounded_channel::<String>();
         let st3 = state.clone();
         let ac3 = cmd_acct.clone();
+        let cmd_role3 = cmd_member.role_prompt.clone();
         let h3 = tokio::spawn(async move {
-          run_account_turn(&st3, &ac3, &synth_prompt, None, &[], false, stx).await
+          run_account_turn(&st3, &ac3, &synth_prompt, Some(&cmd_role3), &[], false, stx).await
         });
         let mut last_s = String::new();
         while let Some(c) = srx.recv().await {
@@ -1315,45 +1495,65 @@ async fn group_send_sse(
             last_s = c.clone();
             yield Ok(Event::default().event("member_delta").data(json!({
               "accountUuid": synth_key,
-              "alias": format!("🏆 {}（指挥官汇总）", cmd_acct.alias),
+              "alias": synth_alias,
               "text": c
             }).to_string()));
           }
         }
-        if let Ok(Ok((txt, media))) = h3.await {
-          let msg = ChatMessage {
-            id: Uuid::new_v4().to_string(),
-            role: "assistant".to_string(),
-            content: txt,
-            sender_name: Some(format!("🏆 {}（指挥官汇总）", cmd_acct.alias)),
-            provider_id: Some(cmd_acct.provider_id.clone()),
-            account_uuid: Some(synth_key),
-            media,
-            created_at_ms: now_ms(),
-          };
-          append_group_msg(&state, &group_id, msg.clone()).await;
-          yield Ok(Event::default().event("member_done").data(serde_json::to_string(&msg).unwrap_or_default()));
+        match h3.await {
+          Ok(Ok((txt, media))) => {
+            let _ = maybe_apply_ai_note_appends(&state, &owner_username, &txt).await;
+            let msg = ChatMessage {
+              id: Uuid::new_v4().to_string(),
+              role: "assistant".to_string(),
+              content: txt.clone(),
+              sender_name: Some(synth_alias.clone()),
+              provider_id: Some(cmd_acct.provider_id.clone()),
+              account_uuid: Some(synth_key.clone()),
+              media,
+              created_at_ms: now_ms(),
+            };
+            append_group_msg(&state, &group_id, msg.clone()).await;
+            yield Ok(Event::default().event("member_done").data(serde_json::to_string(&msg).unwrap_or_default()));
+            if round < 2 {
+              current_plan = parse_commander_plan(&txt, &orch_workers, &cmd_key);
+            } else {
+              break;
+            }
+          }
+          Ok(Err(e)) => {
+            yield Ok(Event::default().event("member_error").data(json!({ "accountUuid": synth_key, "alias": synth_alias, "error": e }).to_string()));
+            break;
+          }
+          Err(e) => {
+            yield Ok(Event::default().event("member_error").data(json!({ "accountUuid": synth_key, "alias": synth_alias, "error": e.to_string() }).to_string()));
+            break;
+          }
         }
       }
     } else if mode == "review" || mode == "a2a" {
-      // Sequential chain
-      for (member, acct) in mentioned {
-        let mut full_prompt = String::new();
-        if !shared_ctx.trim().is_empty() {
-          full_prompt.push_str(&format!("[共享背景]\n{}\n\n", shared_ctx.trim()));
-        }
-        if !member.role_prompt.trim().is_empty() {
-          full_prompt.push_str(&format!("[你的角色设定]\n{}\n\n", member.role_prompt.trim()));
-        }
-        full_prompt.push_str(&format!("[用户问题]\n{}\n", prompt));
+      // Sequential chain with full group context + positional closing hint
+      let total_n = mentioned.len();
+      for (idx, (member, acct)) in mentioned.into_iter().enumerate() {
+        let mut full_prompt = build_group_context_pack(&group, &member_accounts, &acct, &member);
+        let pos_hint = if total_n > 1 && idx + 1 == total_n {
+          format!("[本轮发言顺序] 你是第 {}/{total_n} 位（最后一位），请在回应的基础上综合前序成员观点给出清晰收口结论。\n\n", idx + 1)
+        } else if total_n > 1 {
+          format!("[本轮发言顺序] 你是第 {}/{total_n} 位发言。\n\n", idx + 1)
+        } else {
+          String::new()
+        };
+        full_prompt.push_str(&pos_hint);
+        full_prompt.push_str(&format!("[当前用户发言]\n{}\n", prompt));
         if !collected_replies.is_empty() {
           full_prompt.push_str(if mode == "review" {
-            "\n[前序成员观点，请你评审并补充]\n"
+            "\n[本轮前序成员观点，请你评审并补充]\n"
           } else {
-            "\n[前序成员接力成果，请继续推进]\n"
+            "\n[本轮前序成员接力成果，请继续推进]\n"
           });
           for (name, txt) in &collected_replies {
-            full_prompt.push_str(&format!("--- {name} ---\n{txt}\n\n"));
+            let clip: String = txt.trim().chars().take(1800).collect();
+            full_prompt.push_str(&format!("--- {name} ---\n{clip}\n\n"));
           }
         }
 
@@ -1386,6 +1586,7 @@ async fn group_send_sse(
 
         match handle.await {
           Ok(Ok((text, media))) => {
+            let _ = maybe_apply_ai_note_appends(&state, &owner_username, &text).await;
             collected_replies.push((acct.alias.clone(), text.clone()));
             let msg = ChatMessage {
               id: Uuid::new_v4().to_string(),
@@ -1417,18 +1618,12 @@ async fn group_send_sse(
         }
       }
     } else {
-      // Parallel
+      // Parallel with full group context
       let (ev_tx, mut ev_rx) = mpsc::unbounded_channel::<(String, Value)>();
       let mut handles = Vec::new();
       for (member, acct) in mentioned {
-        let mut full_prompt = String::new();
-        if !shared_ctx.trim().is_empty() {
-          full_prompt.push_str(&format!("[共享背景]\n{}\n\n", shared_ctx.trim()));
-        }
-        if !member.role_prompt.trim().is_empty() {
-          full_prompt.push_str(&format!("[你的角色设定]\n{}\n\n", member.role_prompt.trim()));
-        }
-        full_prompt.push_str(&prompt);
+        let mut full_prompt = build_group_context_pack(&group, &member_accounts, &acct, &member);
+        full_prompt.push_str(&format!("[当前用户发言]\n{}", prompt));
 
         let _ = ev_tx.send(("member_start".to_string(), json!({
           "accountUuid": acct.uuid,
@@ -1439,6 +1634,7 @@ async fn group_send_sse(
         let st = state.clone();
         let ac = acct.clone();
         let gid = group_id.clone();
+        let owner_u = owner_username.clone();
         let etx = ev_tx.clone();
         let role_sys = member.role_prompt.clone();
         let atts_c = req_attachments.clone();
@@ -1464,6 +1660,7 @@ async fn group_send_sse(
           let _ = forward.await;
           match res {
             Ok((text, media)) => {
+              let _ = maybe_apply_ai_note_appends(&st, &owner_u, &text).await;
               let msg = ChatMessage {
                 id: Uuid::new_v4().to_string(),
                 role: "assistant".to_string(),

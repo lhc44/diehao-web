@@ -655,3 +655,110 @@ svg { display: block; flex-shrink: 0; }
   gap: 8px;
   flex-wrap: wrap;
 }
+
+/* ===== v0.5.0: Apple-style Group Member Picker Cards ===== */
+.grp-pick-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  max-height: 290px;
+  overflow-y: auto;
+  padding: 4px 2px;
+}
+@media (max-width: 640px) {
+  .grp-pick-grid { grid-template-columns: 1fr; }
+}
+.grp-pick-card {
+  border-radius: 14px;
+  padding: 10px 11px;
+  border: 1px solid var(--glass-border);
+  background: var(--glass-card);
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  transition: border-color 0.18s ease, background 0.18s ease, box-shadow 0.18s ease, transform 0.12s ease;
+  user-select: none;
+}
+.grp-pick-card:active { transform: scale(0.985); }
+.grp-pick-card.selected {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, var(--glass-card));
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 35%, transparent) inset;
+}
+.grp-pick-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.grp-pick-id {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.grp-pick-name {
+  font-size: 12.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.grp-pick-sub {
+  font-size: 11px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.grp-pick-check {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  border: 1.5px solid var(--glass-border);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  color: transparent;
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+.grp-pick-card.selected .grp-pick-check {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+.grp-pick-extra {
+  display: none;
+  align-items: center;
+  gap: 6px;
+}
+.grp-pick-card.selected .grp-pick-extra {
+  display: flex;
+}
+.grp-pick-extra .grp-member-role {
+  flex: 1;
+  min-width: 0;
+  font-size: 11.5px;
+  padding: 5px 8px;
+  border-radius: 8px;
+}
+.grp-cmd-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  color: var(--text-muted);
+  padding: 4px 7px;
+  border-radius: 8px;
+  border: 1px solid var(--glass-border);
+  background: var(--glass-input);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.grp-cmd-pill:has(input:checked) {
+  color: var(--amber);
+  border-color: rgba(251, 191, 36, 0.5);
+  background: rgba(251, 191, 36, 0.12);
+}
+.grp-cmd-pill input { margin: 0; accent-color: var(--amber); }

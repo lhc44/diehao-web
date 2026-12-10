@@ -1070,6 +1070,9 @@ function renderGroupMain(themeIcon: string): string {
     const showDiv = shouldShowTimeDivider(prevGMs, m.createdAtMs);
     if (m.createdAtMs) prevGMs = m.createdAtMs;
     const divHtml = showDiv ? `<div class="chat-time-divider"><span>${esc(formatShortTime(m.createdAtMs))}</span></div>` : '';
+    if (m.role === 'system') {
+      return `${divHtml}<div class="chat-time-divider"><span>${esc(m.content)}</span></div>`;
+    }
     return `
       ${divHtml}
       <div class="msg-row ${m.role}">
@@ -1101,6 +1104,7 @@ function renderGroupMain(themeIcon: string): string {
           <option value="a2a" ${g.mode === 'a2a' ? 'selected' : ''}>接力</option>
           <option value="commander" ${g.mode === 'commander' ? 'selected' : ''}>指挥官</option>
         </select>
+        <button class="btn sm" id="groupNewCtxBtn" title="开启新群聊上下文">${IC.sparkles}<span class="btn-text-m">新对话</span></button>
         <button class="btn sm" id="editGroupBtn" title="成员与人设">${IC.sliders}<span class="btn-text-m">人设</span></button>
         <button class="btn sm danger icon-only" id="deleteGroupBtn" title="删除群聊">${IC.trash}</button>
       </div>
@@ -1547,22 +1551,47 @@ function renderModal(): string {
             </div>
             <div class="field"><label>共享上下文 / 技能指令（可选）</label><textarea id="grpContext" placeholder="所有群成员共享的背景信息…">${esc(g?.sharedContext || '')}</textarea></div>
             <div class="field">
-              <label>勾选成员、设置独立人设 & 指定指挥官</label>
-              <div style="display:flex;flex-direction:column;gap:8px;max-height:240px;overflow-y:auto;padding:8px;background:var(--glass-input);border-radius:10px">
-                ${state.accounts.map(a => `
-                  <div class="member-role-row">
-                    <div class="member-role-top">
-                      <label style="display:flex;align-items:center;gap:7px;cursor:pointer">
-                        <input type="checkbox" class="grp-member-chk" value="${esc(a.uuid)}" ${memberMap.has(a.uuid) ? 'checked' : ''} />
-                        <span><strong>${esc(a.alias)}</strong> <small style="color:var(--text-dim)">(${esc(a.providerName)})</small></span>
-                      </label>
-                      <label style="display:flex;align-items:center;gap:4px;font-size:11.5px;color:var(--amber);cursor:pointer">
-                        <input type="radio" name="grpCommander" value="${esc(a.uuid)}" ${g?.commanderUuid === a.uuid ? 'checked' : ''} /> 设为指挥官
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+                <label style="margin:0">选择群成员、人设与指挥官</label>
+                <div style="display:flex;gap:6px;flex-wrap:wrap">
+                  <button class="btn sm" type="button" id="grpSelOnlineBtn" style="padding:3px 9px;font-size:11.5px">全选在线</button>
+                  <button class="btn sm" type="button" id="grpSelAllBtn" style="padding:3px 9px;font-size:11.5px">全选全部</button>
+                  <button class="btn sm" type="button" id="grpSelNoneBtn" style="padding:3px 9px;font-size:11.5px">清空</button>
+                </div>
+              </div>
+              <div class="grp-pick-grid">
+                ${state.accounts.map(a => {
+                  const vis = providerVisual(a.providerId);
+                  const checked = memberMap.has(a.uuid);
+                  const isCmd = g?.commanderUuid === a.uuid;
+                  return `
+                  <div class="grp-pick-card ${checked ? 'selected' : ''}" data-pick-card="${esc(a.uuid)}" data-online="${a.onlineStatus === 'online' ? '1' : '0'}">
+                    <input type="checkbox" class="grp-member-chk" value="${esc(a.uuid)}" ${checked ? 'checked' : ''} style="display:none" />
+                    <div class="grp-pick-head">
+                      <div class="grp-pick-id">
+                        <div class="prov-avatar" style="width:28px;height:28px;font-size:11px;border-radius:8px;background:${vis.color}">${vis.abbr}</div>
+                        <div style="min-width:0">
+                          <div style="display:flex;align-items:center;gap:5px">
+                            <span class="status-dot ${esc(a.onlineStatus)}"></span>
+                            <strong class="grp-pick-name">${esc(a.alias)}</strong>
+                          </div>
+                          <div class="grp-pick-sub">${esc(a.providerName)}</div>
+                        </div>
+                      </div>
+                      <span class="grp-pick-check" aria-hidden="true">
+                        <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
+                      </span>
+                    </div>
+                    <div class="grp-pick-extra" onclick="event.stopPropagation()">
+                      <input class="grp-member-role" data-role-for="${esc(a.uuid)}" value="${esc(memberMap.get(a.uuid) || '')}" placeholder="独立人设 / 分工（可选）" />
+                      <label class="grp-cmd-pill">
+                        <input type="radio" name="grpCommander" value="${esc(a.uuid)}" ${isCmd ? 'checked' : ''} />
+                        <span>指挥官</span>
                       </label>
                     </div>
-                    <input class="grp-member-role" data-role-for="${esc(a.uuid)}" value="${esc(memberMap.get(a.uuid) || '')}" placeholder="独立人设 / 职责（可选，如：后端安全专家）" style="font-size:12px;padding:6px 9px" />
                   </div>
-                `).join('') || '<span style="color:var(--text-dim)">暂无可用账号</span>'}
+                `;
+                }).join('') || '<span style="color:var(--text-dim);padding:8px">暂无可用账号</span>'}
               </div>
             </div>
           </div>
@@ -1819,6 +1848,16 @@ function bindWorkbenchEvents() {
   const openNewGroup = () => { state.editingGroup = null; state.modal = 'group'; render(); };
   document.getElementById('newGroupBtn')?.addEventListener('click', openNewGroup);
   document.getElementById('emptyNewGroupBtn')?.addEventListener('click', openNewGroup);
+  document.getElementById('groupNewCtxBtn')?.addEventListener('click', async () => {
+    const g = state.groups.find(x => x.id === state.activeGroupId);
+    if (!g) return;
+    try {
+      const res = await api<{ message: ChatMessage }>(`/api/groups/${encodeURIComponent(g.id)}/new-context`, { method: 'POST' });
+      if (res.message) g.messages.push(res.message);
+      showToast('已开启新群聊上下文');
+      render(); scrollChatBottom();
+    } catch (e: any) { showToast(e.message); }
+  });
   document.getElementById('editGroupBtn')?.addEventListener('click', () => { state.editingGroup = state.groups.find(g => g.id === state.activeGroupId) || null; state.modal = 'group'; render(); });
   document.getElementById('deleteGroupBtn')?.addEventListener('click', async () => {
     if (!confirm('确认删除该群聊？')) return;
@@ -2183,6 +2222,34 @@ function bindWorkbenchEvents() {
   }
 
   if (state.modal === 'group') {
+    const setCardSelected = (card: HTMLElement, on: boolean) => {
+      const chk = card.querySelector<HTMLInputElement>('.grp-member-chk');
+      if (chk) chk.checked = on;
+      card.classList.toggle('selected', on);
+    };
+    document.querySelectorAll<HTMLElement>('[data-pick-card]').forEach(card => {
+      card.onclick = (e) => {
+        if ((e.target as HTMLElement).closest('.grp-pick-extra')) return;
+        const chk = card.querySelector<HTMLInputElement>('.grp-member-chk');
+        setCardSelected(card, !chk?.checked);
+      };
+    });
+    document.getElementById('grpSelOnlineBtn')?.addEventListener('click', () => {
+      let cnt = 0;
+      document.querySelectorAll<HTMLElement>('[data-pick-card]').forEach(card => {
+        const isOnline = card.dataset.online === '1';
+        setCardSelected(card, isOnline);
+        if (isOnline) cnt++;
+      });
+      if (cnt === 0) showToast('当前没有已在线的账号，可先去账号池点刷额度');
+    });
+    document.getElementById('grpSelAllBtn')?.addEventListener('click', () => {
+      document.querySelectorAll<HTMLElement>('[data-pick-card]').forEach(card => setCardSelected(card, true));
+    });
+    document.getElementById('grpSelNoneBtn')?.addEventListener('click', () => {
+      document.querySelectorAll<HTMLElement>('[data-pick-card]').forEach(card => setCardSelected(card, false));
+    });
+
     document.getElementById('saveGroupBtn')?.addEventListener('click', async () => {
       const name = (document.getElementById('grpName') as HTMLInputElement).value.trim();
       const mode = (document.getElementById('grpMode') as HTMLSelectElement).value;

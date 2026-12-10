@@ -189,16 +189,28 @@ pub async fn execute_openai_api_turn_with_attachments<F>(
   system_prompt: &str,
   user_prompt: &str,
   attachments: &[crate::protocol_client::DirectUploadAttachment],
+  on_progress: F,
+) -> Result<String, String>
+where
+  F: FnMut(String),
+{
+  execute_openai_api_turn_with_context(agent, None, system_prompt, &[], user_prompt, attachments, on_progress).await
+}
+
+pub async fn execute_openai_api_turn_with_context<F>(
+  agent: &ExternalAgentRecord,
+  proxy_url: Option<&Url>,
+  system_prompt: &str,
+  history: &[(String, String)],
+  user_prompt: &str,
+  attachments: &[crate::protocol_client::DirectUploadAttachment],
   mut on_progress: F,
 ) -> Result<String, String>
 where
   F: FnMut(String),
 {
   let endpoint = build_openai_endpoint(&agent.base_url);
-  let client = crate::platform::new_reqwest_client_builder()
-    .connect_timeout(Duration::from_secs(15))
-    .timeout(Duration::from_secs(120))
-    .build()
+  let client = crate::protocol_client::build_protocol_http_client(proxy_url, 120)
     .map_err(|e| format!("初始化 API HTTP 客户端失败: {e}"))?;
 
   let mut messages = Vec::new();
@@ -207,6 +219,15 @@ where
       "role": "system",
       "content": system_prompt.trim()
     }));
+  }
+  for (role, content) in history {
+    let r = if role == "assistant" { "assistant" } else { "user" };
+    if !content.trim().is_empty() {
+      messages.push(serde_json::json!({
+        "role": r,
+        "content": content
+      }));
+    }
   }
   let mut image_parts: Vec<Value> = Vec::new();
   let mut non_image_notes: Vec<String> = Vec::new();
