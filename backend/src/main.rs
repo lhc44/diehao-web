@@ -49,6 +49,7 @@ async fn main() {
 
   let app = routes::build_router(state)
     .fallback_service(spa)
+    .layer(axum::extract::DefaultBodyLimit::max(50 * 1024 * 1024))
     .layer(
       CorsLayer::new()
         .allow_origin(Any)

@@ -332,22 +332,58 @@ async function api<T = any>(path: string, opts?: RequestInit): Promise<T> {
   return data;
 }
 
+async function compressImageIfNeeded(f: File): Promise<{ b64: string; mimeType: string; size: number; name: string }> {
+  const readRaw = () => new Promise<string>((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => { const s = String(r.result || ''); const idx = s.indexOf(','); resolve(idx >= 0 ? s.slice(idx + 1) : s); };
+    r.onerror = () => reject(new Error('读取文件失败'));
+    r.readAsDataURL(f);
+  });
+  if (!f.type.startsWith('image/') || f.type === 'image/gif' || f.type === 'image/svg+xml' || f.size <= 900 * 1024) {
+    return { b64: await readRaw(), mimeType: f.type || 'application/octet-stream', size: f.size, name: f.name || 'attachment' };
+  }
+  try {
+    const objUrl = URL.createObjectURL(f);
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const i = new Image();
+      i.onload = () => resolve(i);
+      i.onerror = () => reject(new Error('图片解码失败'));
+      i.src = objUrl;
+    });
+    URL.revokeObjectURL(objUrl);
+    const maxSide = 1600;
+    const scale = Math.min(1, maxSide / Math.max(img.width || 1, img.height || 1));
+    const w = Math.max(1, Math.round((img.width || 1) * scale));
+    const h = Math.max(1, Math.round((img.height || 1) * scale));
+    const canvas = document.createElement('canvas');
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return { b64: await readRaw(), mimeType: f.type, size: f.size, name: f.name || 'image' };
+    ctx.drawImage(img, 0, 0, w, h);
+    const dataUrl = canvas.toDataURL('image/jpeg', 0.85);
+    const idx = dataUrl.indexOf(',');
+    const b64 = idx >= 0 ? dataUrl.slice(idx + 1) : dataUrl;
+    const approxSize = Math.round(b64.length * 0.75);
+    if (approxSize < f.size) {
+      const newName = (f.name || 'image').replace(/\.[^.]+$/, '') + '.jpg';
+      return { b64, mimeType: 'image/jpeg', size: approxSize, name: newName };
+    }
+  } catch {}
+  return { b64: await readRaw(), mimeType: f.type || 'image/jpeg', size: f.size, name: f.name || 'image' };
+}
+
 async function readFilesAsAttachments(files: FileList | File[]) {
   const arr = Array.from(files);
   for (const f of arr) {
     if (state.pendingAttachments.length >= 3) { showToast('单次最多附加 3 个文件'); break; }
-    if (f.size > 10 * 1024 * 1024) { showToast(`文件 ${f.name} 超过 10MB 上限`); continue; }
-    const b64 = await new Promise<string>((resolve, reject) => {
-      const r = new FileReader();
-      r.onload = () => { const s = String(r.result || ''); const idx = s.indexOf(','); resolve(idx >= 0 ? s.slice(idx + 1) : s); };
-      r.onerror = () => reject(new Error('读取文件失败'));
-      r.readAsDataURL(f);
-    });
+    if (f.size > 50 * 1024 * 1024) { showToast(`文件 ${f.name} 超过 50MB 上限`); continue; }
+    const item = await compressImageIfNeeded(f);
     state.pendingAttachments.push({
-      name: f.name || 'attachment',
-      mimeType: f.type || 'application/octet-stream',
-      dataBase64: b64,
-      size: f.size,
+      name: item.name,
+      mimeType: item.mimeType,
+      dataBase64: item.b64,
+      size: item.size,
     });
   }
   render();
@@ -971,11 +1007,28 @@ function renderMediaList(media?: ChatMessage['media']): string {
   if (!media || media.length === 0) return '';
   return `
     <div class="msg-media">
-      ${media.map(md => {
+      ${media.map((md, idx) => {
         const isPdf = md.kind === 'pdf' || (md.mimeType || '').includes('pdf') || (md.name || '').toLowerCase().endsWith('.pdf') || md.url.toLowerCase().endsWith('.pdf');
-        if (md.kind === 'image') return `<img src="${esc(md.url)}" alt="${esc(md.name || 'image')}" />`;
-        if (isPdf) return `<button class="pdf-card" data-preview-pdf="${esc(md.url)}" data-preview-title="${esc(md.name || 'PDF 预览')}">${IC.file}<span>${esc(md.name || 'PDF 文档')}</span><span class="item-badge">在线预览</span></button>`;
-        return `<a class="chip" href="${esc(md.url)}" download="${esc(md.name || 'file')}" target="_blank">${IC.clip}${esc(md.name || '下载附件')}</a>`;
+        const dlName = md.name || (md.kind === 'image' ? `image-${idx + 1}.png` : (isPdf ? `document-${idx + 1}.pdf` : `file-${idx + 1}`));
+        if (md.kind === 'image') {
+          return `
+            <div class="media-img-wrap">
+              <img src="${esc(md.url)}" alt="${esc(dlName)}" />
+              <div class="media-img-bar">
+                <a class="btn sm media-dl-btn" href="${esc(md.url)}" download="${esc(dlName)}" target="_blank" rel="noopener">${IC.download}下载图片</a>
+              </div>
+            </div>
+          `;
+        }
+        if (isPdf) {
+          return `
+            <div style="display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap">
+              <button class="pdf-card" data-preview-pdf="${esc(md.url)}" data-preview-title="${esc(dlName)}">${IC.file}<span>${esc(dlName)}</span><span class="item-badge">在线预览</span></button>
+              <a class="btn sm" href="${esc(md.url)}" download="${esc(dlName)}" target="_blank" rel="noopener">${IC.download}下载</a>
+            </div>
+          `;
+        }
+        return `<a class="chip" href="${esc(md.url)}" download="${esc(dlName)}" target="_blank" rel="noopener">${IC.download}${esc(dlName)}</a>`;
       }).join('')}
     </div>
   `;
