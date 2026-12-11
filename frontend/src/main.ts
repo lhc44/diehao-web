@@ -81,6 +81,7 @@ interface WebGroup {
   owner: string;
   name: string;
   mode: string;
+  maxRelayHops?: number;
   sharedContext: string;
   commanderUuid?: string;
   members: WebGroupMember[];
@@ -1656,8 +1657,14 @@ function renderModal(): string {
               <select id="grpMode">
                 <option value="parallel" ${(g?.mode || 'parallel') === 'parallel' ? 'selected' : ''}>并行讨论（同时回复）</option>
                 <option value="review" ${g?.mode === 'review' ? 'selected' : ''}>评审流（依次评审补充）</option>
-                <option value="a2a" ${g?.mode === 'a2a' ? 'selected' : ''}>A2A 接力（依次推进）</option>
+                <option value="a2a" ${g?.mode === 'a2a' ? 'selected' : ''}>A2A 接力（AI 互 @ 自动移交）</option>
                 <option value="commander" ${g?.mode === 'commander' ? 'selected' : ''}>指挥官派活（拆解 → 并行执行 → 汇总）</option>
+              </select>
+            </div>
+            <div class="field">
+              <label>A2A 最大接力跳数（防死循环，默认 4 跳）</label>
+              <select id="grpMaxHops">
+                ${[1, 2, 3, 4, 5, 6, 8].map(n => `<option value="${n}" ${(g?.maxRelayHops ?? 4) === n ? 'selected' : ''}>最多 ${n} 跳</option>`).join('')}
               </select>
             </div>
             <div class="field"><label>共享上下文 / 技能指令（可选）</label><textarea id="grpContext" placeholder="所有群成员共享的背景信息…">${esc(g?.sharedContext || '')}</textarea></div>
@@ -2019,7 +2026,7 @@ function bindWorkbenchEvents() {
     const g = state.groups.find(x => x.id === state.activeGroupId);
     if (!g) return;
     g.mode = (e.target as HTMLSelectElement).value;
-    await api(`/api/groups/${encodeURIComponent(g.id)}`, { method: 'PUT', body: JSON.stringify({ name: g.name, mode: g.mode, sharedContext: g.sharedContext, commanderUuid: g.commanderUuid, members: g.members }) });
+    await api(`/api/groups/${encodeURIComponent(g.id)}`, { method: 'PUT', body: JSON.stringify({ name: g.name, mode: g.mode, maxRelayHops: g.maxRelayHops ?? 4, sharedContext: g.sharedContext, commanderUuid: g.commanderUuid, members: g.members }) });
     render();
   });
   document.querySelectorAll<HTMLElement>('[data-insert-mention]').forEach(btn => {
@@ -2426,6 +2433,7 @@ function bindWorkbenchEvents() {
     document.getElementById('saveGroupBtn')?.addEventListener('click', async () => {
       const name = (document.getElementById('grpName') as HTMLInputElement).value.trim();
       const mode = (document.getElementById('grpMode') as HTMLSelectElement).value;
+      const maxRelayHops = Number((document.getElementById('grpMaxHops') as HTMLSelectElement)?.value || 4);
       const sharedContext = (document.getElementById('grpContext') as HTMLTextAreaElement).value;
       const commanderUuid = (document.querySelector<HTMLInputElement>('input[name="grpCommander"]:checked'))?.value || undefined;
       const members: WebGroupMember[] = Array.from(document.querySelectorAll<HTMLInputElement>('.grp-member-chk:checked')).map(chk => {
@@ -2435,7 +2443,7 @@ function bindWorkbenchEvents() {
       if (!name) return showToast('请填写群聊名称');
       if (members.length === 0) return showToast('请至少选择一个 AI 成员');
       try {
-        const payload = { name, mode, sharedContext, commanderUuid, members };
+        const payload = { name, mode, maxRelayHops, sharedContext, commanderUuid, members };
         if (state.editingGroup) await api(`/api/groups/${encodeURIComponent(state.editingGroup.id)}`, { method: 'PUT', body: JSON.stringify(payload) });
         else { const res = await api<{ group: WebGroup }>('/api/groups', { method: 'POST', body: JSON.stringify(payload) }); state.activeGroupId = res.group.id; }
         state.modal = null; await refreshAllData(); render();

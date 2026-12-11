@@ -982,6 +982,8 @@ struct UpsertGroupReq {
   #[serde(default = "default_parallel")]
   mode: String,
   #[serde(default)]
+  max_relay_hops: Option<u8>,
+  #[serde(default)]
   shared_context: String,
   #[serde(default)]
   commander_uuid: Option<String>,
@@ -1015,6 +1017,7 @@ async fn create_group(
     owner: user.username,
     name: name.to_string(),
     mode: req.mode,
+    max_relay_hops: req.max_relay_hops.unwrap_or(4).clamp(1, 8),
     shared_context: req.shared_context,
     commander_uuid: req.commander_uuid,
     members: req.members,
@@ -1052,6 +1055,9 @@ async fn update_group(
       g.name = req.name.trim().to_string();
     }
     g.mode = req.mode;
+    if let Some(hops) = req.max_relay_hops {
+      g.max_relay_hops = hops.clamp(1, 8);
+    }
     g.shared_context = req.shared_context;
     g.commander_uuid = req.commander_uuid;
     g.members = req.members;
@@ -1386,6 +1392,52 @@ fn acct_to_storage_key(a: &WebAccount) -> crate::storage::AccountKey {
   }
 }
 
+fn parse_group_at_mentions(
+  text: &str,
+  members: &[(WebGroupMember, WebAccount)],
+) -> (bool, Vec<(WebGroupMember, WebAccount)>) {
+  if text.contains("@全体") || text.contains("@所有人") {
+    return (true, members.to_vec());
+  }
+  let mut matched: Vec<(usize, (WebGroupMember, WebAccount))> = Vec::new();
+  for pair in members {
+    let (_, a) = pair;
+    let alias_pat = format!("@{}", a.alias.trim());
+    let pid_pat = format!("@{}", a.provider_id.trim());
+    let pos = if !a.alias.trim().is_empty() {
+      text.find(&alias_pat)
+    } else {
+      None
+    }
+    .or_else(|| text.find(&pid_pat));
+    if let Some(p) = pos {
+      matched.push((p, pair.clone()));
+    }
+  }
+  matched.sort_by_key(|(p, _)| *p);
+  (false, matched.into_iter().map(|(_, pair)| pair).collect())
+}
+
+fn select_a2a_relay_targets(
+  reply_text: &str,
+  speaker_uuid: &str,
+  all_members: &[(WebGroupMember, WebAccount)],
+  visited: &[String],
+  max_per_hop: usize,
+) -> Vec<(WebGroupMember, WebAccount)> {
+  let (mention_all, mentioned) = parse_group_at_mentions(reply_text, all_members);
+  let candidates = if mention_all {
+    all_members.to_vec()
+  } else {
+    mentioned
+  };
+  candidates
+    .into_iter()
+    .filter(|(_, a)| a.uuid != speaker_uuid && !visited.iter().any(|v| v == &a.uuid))
+    .take(max_per_hop)
+    .collect()
+}
+
 async fn group_send_sse(
   State(state): State<AppState>,
   headers: HeaderMap,
@@ -1439,29 +1491,39 @@ async fn group_send_sse(
     return json_err(StatusCode::BAD_REQUEST, "群聊中没有可用的启用账号");
   }
 
-  // @mention routing
-  let mentioned: Vec<(WebGroupMember, WebAccount)> = if prompt.contains("@全体") {
+  let mode = req.mode.unwrap_or_else(|| group.mode.clone());
+  let max_relay_hops = group.max_relay_hops.clamp(1, 8);
+  let (mention_all, explicit_hits) = parse_group_at_mentions(&prompt, &member_accounts);
+
+  // Mode-aware @mention routing (matching original session_manager.rs semantics):
+  // - parallel: @A restricts to A; no @ or @全体 -> all members
+  // - review: @A (1 person) puts A first as drafter and keeps all other members as reviewers; @A @B -> in @ order
+  // - commander: never drops workers; if user @s 1 person, promote them as this turn's commander
+  // - a2a: hop 0 starts with @target(s) (or first member if none, or all if @全体), then AI @mentions hand off automatically
+  let mentioned: Vec<(WebGroupMember, WebAccount)> = if mention_all || explicit_hits.is_empty() {
     member_accounts.clone()
-  } else {
-    let hits: Vec<_> = member_accounts
-      .iter()
-      .filter(|(_, a)| {
-        prompt.contains(&format!("@{}", a.alias))
-          || prompt.contains(&format!("@{}", a.provider_id))
-      })
-      .cloned()
-      .collect();
-    if hits.is_empty() {
-      member_accounts.clone()
-    } else {
-      hits
+  } else if mode == "commander" {
+    member_accounts.clone()
+  } else if mode == "review" && explicit_hits.len() == 1 {
+    let first_uuid = explicit_hits[0].1.uuid.clone();
+    let mut ordered = vec![explicit_hits[0].clone()];
+    for pair in &member_accounts {
+      if pair.1.uuid != first_uuid {
+        ordered.push(pair.clone());
+      }
     }
+    ordered
+  } else {
+    explicit_hits.clone()
   };
 
-  let mode = req.mode.unwrap_or_else(|| group.mode.clone());
   let shared_ctx = group.shared_context.clone();
   let group_id = group.id.clone();
-  let commander_uuid_cfg = group.commander_uuid.clone();
+  let commander_uuid_cfg = if mode == "commander" && explicit_hits.len() == 1 && !mention_all {
+    Some(explicit_hits[0].1.uuid.clone())
+  } else {
+    group.commander_uuid.clone()
+  };
   let req_attachments = req.attachments;
   let owner_username = user.username.clone();
   let gp = state.settings.read().await.group_prompts.clone();
@@ -1746,36 +1808,178 @@ async fn group_send_sse(
           }
         }
       }
-    } else if mode == "review" || mode == "a2a" {
-      // Sequential chain with full group context + positional closing hint
-      let total_n = mentioned.len();
-      for (idx, (member, acct)) in mentioned.into_iter().enumerate() {
+    } else if mode == "a2a" {
+      // 1:1 port of original A2aRelay: AI-to-AI @mention handoff up to max_relay_hops
+      let initial_targets: Vec<(WebGroupMember, WebAccount)> = if !mention_all && !explicit_hits.is_empty() {
+        explicit_hits.clone()
+      } else if mention_all {
+        member_accounts.clone()
+      } else {
+        member_accounts.iter().take(1).cloned().collect()
+      };
+
+      let mut visited: Vec<String> = initial_targets.iter().map(|(_, a)| a.uuid.clone()).collect();
+      // Queue items: (hop_depth, member, acct, relay_prompt, speaker_label_opt)
+      let mut queue: std::collections::VecDeque<(u8, WebGroupMember, WebAccount, String, Option<String>)> =
+        initial_targets
+          .into_iter()
+          .map(|(m, a)| (0u8, m, a, prompt.clone(), None))
+          .collect();
+
+      while let Some((hop_depth, member, acct, turn_input, from_speaker)) = queue.pop_front() {
         let mut full_prompt = build_group_context_pack(&group, &member_accounts, &acct, &member);
-        let mode_hint = if mode == "review" { &review_hint } else { &a2a_hint };
-        let pos_hint = if total_n > 1 && idx + 1 == total_n {
-          format!("[本轮协作模式指引]\n{mode_hint}\n[本轮发言顺序] 你是第 {}/{total_n} 位（最后一位），请综合前序观点给出清晰收口结论。\n\n", idx + 1)
-        } else if total_n > 1 {
-          format!("[本轮协作模式指引]\n{mode_hint}\n[本轮发言顺序] 你是第 {}/{total_n} 位发言。\n\n", idx + 1)
+        full_prompt.push_str(&format!("[本轮协作模式指引]\n{a2a_hint}\n\n"));
+
+        if hop_depth < max_relay_hops {
+          let other_names = member_accounts
+            .iter()
+            .filter(|(_, a)| a.uuid != acct.uuid && !visited.iter().any(|v| v == &a.uuid))
+            .map(|(_, a)| format!("@{}", a.alias))
+            .collect::<Vec<_>>()
+            .join("、");
+          if !other_names.is_empty() {
+            full_prompt.push_str(&format!(
+              "[接力标记说明]\n当前为 A2A 自主接力模式（第 {hop_depth}/{max_relay_hops} 跳）。如需接力给其他成员继续处理，请在回答末尾原样附上完整 @标记（可选：{other_names}）；无需接力则不要写 @。\n\n"
+            ));
+          }
         } else {
-          format!("[本轮协作模式指引]\n{mode_hint}\n\n")
+          full_prompt.push_str(&format!(
+            "[接力标记说明]\n已达到本轮最大接力跳数（第 {hop_depth}/{max_relay_hops} 跳），请直接完成本轮最终回复，不要再 @ 其他成员。\n\n"
+          ));
+        }
+
+        if let Some(ref prev_who) = from_speaker {
+          full_prompt.push_str(&format!("[上一跳「{prev_who}」交接内容]\n{turn_input}\n"));
+        } else {
+          full_prompt.push_str(&format!("[当前用户发言]\n{turn_input}\n"));
+        }
+
+        let stage_alias = if hop_depth == 0 {
+          acct.alias.clone()
+        } else {
+          format!("{}（A2A 接力 #{hop_depth}）", acct.alias)
         };
-        full_prompt.push_str(&pos_hint);
-        full_prompt.push_str(&format!("[当前用户发言]\n{}\n", prompt));
-        if !collected_replies.is_empty() {
-          full_prompt.push_str(if mode == "review" {
-            "\n[本轮前序成员观点，请你评审并补充]\n"
-          } else {
-            "\n[本轮前序成员接力成果，请继续推进]\n"
-          });
-          for (name, txt) in &collected_replies {
-            let clip: String = txt.trim().chars().take(1800).collect();
-            full_prompt.push_str(&format!("--- {name} ---\n{clip}\n\n"));
+        let stream_key = if hop_depth == 0 {
+          acct.uuid.clone()
+        } else {
+          format!("{}_hop{hop_depth}", acct.uuid)
+        };
+
+        yield Ok::<Event, Infallible>(Event::default().event("member_start").data(json!({
+          "accountUuid": stream_key,
+          "alias": stage_alias,
+          "providerId": acct.provider_id
+        }).to_string()));
+
+        let (tx, mut rx) = mpsc::unbounded_channel::<String>();
+        let st = state.clone();
+        let ac = acct.clone();
+        let role_sys = member.role_prompt.clone();
+        let atts_c = if hop_depth == 0 { req_attachments.clone() } else { vec![] };
+        let mut handle = AbortOnDrop(tokio::spawn(async move {
+          run_account_turn(&st, &ac, &full_prompt, Some(&role_sys), &atts_c, false, tx).await
+        }));
+
+        let mut last = String::new();
+        while let Some(chunk) = rx.recv().await {
+          if chunk != last {
+            last = chunk.clone();
+            yield Ok(Event::default().event("member_delta").data(json!({
+              "accountUuid": stream_key,
+              "alias": stage_alias,
+              "text": chunk
+            }).to_string()));
           }
         }
 
+        match (&mut handle.0).await {
+          Ok(Ok((text, media))) => {
+            let _ = maybe_apply_ai_note_appends(&state, &owner_username, &text).await;
+            let msg = ChatMessage {
+              id: Uuid::new_v4().to_string(),
+              role: "assistant".to_string(),
+              content: text.clone(),
+              sender_name: Some(stage_alias.clone()),
+              provider_id: Some(acct.provider_id.clone()),
+              account_uuid: Some(stream_key.clone()),
+              media,
+              created_at_ms: now_ms(),
+            };
+            append_group_msg(&state, &group_id, msg.clone()).await;
+            yield Ok(Event::default().event("member_done").data(serde_json::to_string(&msg).unwrap_or_default()));
+
+            if hop_depth < max_relay_hops {
+              let next_targets = select_a2a_relay_targets(&text, &acct.uuid, &member_accounts, &visited, 2);
+              let snippet: String = text.trim().chars().take(2000).collect();
+              for (nm, na) in next_targets {
+                if !visited.iter().any(|v| v == &na.uuid) {
+                  visited.push(na.uuid.clone());
+                }
+                queue.push_back((
+                  hop_depth + 1,
+                  nm,
+                  na,
+                  format!("原始用户请求：{prompt}\n\n请接力回应上一跳「{}」的协作结果：\n{snippet}", acct.alias),
+                  Some(acct.alias.clone()),
+                ));
+              }
+            }
+          }
+          Ok(Err(e)) => {
+            yield Ok(Event::default().event("member_error").data(json!({
+              "accountUuid": stream_key,
+              "alias": stage_alias,
+              "error": e
+            }).to_string()));
+          }
+          Err(e) => {
+            yield Ok(Event::default().event("member_error").data(json!({
+              "accountUuid": stream_key,
+              "alias": stage_alias,
+              "error": e.to_string()
+            }).to_string()));
+          }
+        }
+      }
+    } else if mode == "review" {
+      // 1:1 port of original Review chain: Drafter -> Reviewer(s) -> Finalizer
+      let total_n = mentioned.len();
+      for (idx, (member, acct)) in mentioned.into_iter().enumerate() {
+        let mut full_prompt = build_group_context_pack(&group, &member_accounts, &acct, &member);
+        let stage_tag = if total_n <= 1 {
+          ""
+        } else if idx == 0 {
+          "初始方案"
+        } else if idx + 1 == total_n {
+          "综合定稿"
+        } else {
+          "评审补充"
+        };
+        let stage_inst = if idx == 0 {
+          "请针对「当前用户发言」给出清晰完整的初始方案与关键依据。".to_string()
+        } else if idx + 1 == total_n {
+          format!("{review_hint}\n你是第 {}/{total_n} 位（综合定稿），请结合以上前序初稿与评审意见，输出最终完整结论。", idx + 1)
+        } else {
+          format!("{review_hint}\n你是第 {}/{total_n} 位（评审补充），请审视前序内容并补充遗漏或优化建议。", idx + 1)
+        };
+        full_prompt.push_str(&format!("[本轮评审阶段]\n{stage_inst}\n\n"));
+        full_prompt.push_str(&format!("[当前用户发言]\n{}\n", prompt));
+        if !collected_replies.is_empty() {
+          full_prompt.push_str("\n[本轮前序成员产出]\n");
+          for (name, txt) in &collected_replies {
+            let clip: String = txt.trim().chars().take(1800).collect();
+            full_prompt.push_str(&format!("### 前稿（{name}）\n{clip}\n\n"));
+          }
+        }
+
+        let display_alias = if stage_tag.is_empty() {
+          acct.alias.clone()
+        } else {
+          format!("{}（{stage_tag}）", acct.alias)
+        };
         yield Ok::<Event, Infallible>(Event::default().event("member_start").data(json!({
           "accountUuid": acct.uuid,
-          "alias": acct.alias,
+          "alias": display_alias,
           "providerId": acct.provider_id
         }).to_string()));
 
@@ -1794,7 +1998,7 @@ async fn group_send_sse(
             last = chunk.clone();
             yield Ok(Event::default().event("member_delta").data(json!({
               "accountUuid": acct.uuid,
-              "alias": acct.alias,
+              "alias": display_alias,
               "text": chunk
             }).to_string()));
           }
@@ -1808,7 +2012,7 @@ async fn group_send_sse(
               id: Uuid::new_v4().to_string(),
               role: "assistant".to_string(),
               content: text,
-              sender_name: Some(acct.alias.clone()),
+              sender_name: Some(display_alias.clone()),
               provider_id: Some(acct.provider_id.clone()),
               account_uuid: Some(acct.uuid.clone()),
               media,
@@ -1820,14 +2024,14 @@ async fn group_send_sse(
           Ok(Err(e)) => {
             yield Ok(Event::default().event("member_error").data(json!({
               "accountUuid": acct.uuid,
-              "alias": acct.alias,
+              "alias": display_alias,
               "error": e
             }).to_string()));
           }
           Err(e) => {
             yield Ok(Event::default().event("member_error").data(json!({
               "accountUuid": acct.uuid,
-              "alias": acct.alias,
+              "alias": display_alias,
               "error": e.to_string()
             }).to_string()));
           }

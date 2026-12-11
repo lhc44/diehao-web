@@ -303,6 +303,8 @@ pub struct WebGroup {
   pub name: String,
   #[serde(default = "default_group_mode")]
   pub mode: String, // "parallel" | "review" | "a2a" | "commander"
+  #[serde(default = "default_relay_hops")]
+  pub max_relay_hops: u8,
   #[serde(default)]
   pub shared_context: String,
   #[serde(default)]
@@ -319,6 +321,10 @@ pub struct WebGroup {
 
 fn default_group_mode() -> String {
   "parallel".to_string()
+}
+
+fn default_relay_hops() -> u8 {
+  4
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
